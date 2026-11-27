@@ -397,7 +397,7 @@ let plans = safeLocalStorageGetJSON('prev_plans', []);
 
 // Marcador de build: permite confirmar num relance qual versão está no ar
 // (útil porque o Safari do iOS costuma servir HTML antigo do cache).
-const APP_BUILD = '2026-11-16.1';
+const APP_BUILD = '2026-11-27.1';
 try {
   window.__SGM_BUILD = APP_BUILD;
   console.log('SGM preventiva build', APP_BUILD);
@@ -640,6 +640,9 @@ function stripSyncedPhotos(plan) {
     clone.equipments = plan.equipments.map(eq =>
       eq && Array.isArray(eq.photos) ? Object.assign({}, eq, { photos: lighten(eq.photos) }) : eq);
   if (Array.isArray(plan.photos)) clone.photos = lighten(plan.photos);
+  // Fotos do estabelecimento vão só pela rota própria; o servidor ignora
+  // estas no salvamento geral, então nem saem do aparelho por aqui.
+  delete clone.fotosUnidade;
   return clone;
 }
 
@@ -661,6 +664,7 @@ function _cacheClone(plan, dropAllPhotos) {
     clone.equipments = plan.equipments.map(eq =>
       eq && Array.isArray(eq.photos) ? Object.assign({}, eq, { photos: lighten(eq.photos) }) : eq);
   if (Array.isArray(plan.photos)) clone.photos = lighten(plan.photos);
+  if (Array.isArray(plan.fotosUnidade)) clone.fotosUnidade = lighten(plan.fotosUnidade);
   return clone;
 }
 function saveLocal() {
@@ -689,7 +693,16 @@ function hidratarFotosLocais(localPhotos, serverPhotos) {
 function hidratarPlanoLocal(localPlan, serverPlan) {
   if (!localPlan || !serverPlan || !Array.isArray(localPlan.equipments)) return localPlan;
   const se = Array.isArray(serverPlan.equipments) ? serverPlan.equipments : [];
+  // Fotos do estabelecimento são do servidor (só mudam pela rota própria):
+  // vale a lista dele, mais as locais ainda não confirmadas.
+  const fsrv = Array.isArray(serverPlan.fotosUnidade) ? serverPlan.fotosUnidade : null;
+  const flocal = Array.isArray(localPlan.fotosUnidade) ? localPlan.fotosUnidade : [];
+  const fotosUnidade = fsrv
+    ? [...hidratarFotosLocais(fsrv, flocal), ...flocal.filter(p => p && !p.sig && !fsrv.some(s => s && s.id === p.id))]
+    : (flocal.length ? flocal : undefined);
   return Object.assign({}, localPlan, {
+    ...(fotosUnidade ? { fotosUnidade } : {}),
+    ...(serverPlan.fotoPreventiva ? { fotoPreventiva: serverPlan.fotoPreventiva } : {}),
     equipments: localPlan.equipments.map((eq, i) => {
       const remote = se[i];
       if (!eq || !remote || !Array.isArray(eq.photos)) return eq;
@@ -827,11 +840,25 @@ function getFiltered() {
   }).sort((a,b)=>b.createdAt-a.createdAt);
 }
 
+// Contrato com franquia: o plano da unidade lista todos os equipamentos do
+// cadastro; o inoperante vem marcado pelo servidor (só leitura, fora do
+// progresso). Plano sem essa marca é igual a antes.
+const ehInoperante = e => !!(e && e.inoperante === true);
+const executaveis = plan => (plan?.equipments || []).filter(e => !ehInoperante(e));
+function contratoDoCache(numero) {
+  return _contratosFrescos.find(c => c.numero === numero)
+    || safeLocalStorageGetJSON('smm_contracts', []).find(c => c.numero === numero) || null;
+}
+const contratoComFranquia = numero => contratoDoCache(numero)?.modeloCorretiva === 'franquia';
+const fotoPorEstabelecimento = plan => plan?.fotoPreventiva === 'estabelecimento';
+const nomeEstab = est => est || 'Estabelecimento não informado';
+
 function getPlanStatus(plan) {
-  if (!plan.equipments || !plan.equipments.length) return 'pending';
-  const done = plan.equipments.filter(e => isEquipDone(e, plan.level)).length;
+  const lista = executaveis(plan);
+  if (!lista.length) return 'pending';
+  const done = lista.filter(e => isEquipDone(e, plan.level)).length;
   if (done === 0) return 'pending';
-  if (done === plan.equipments.length) return 'done';
+  if (done === lista.length) return 'done';
   return 'partial';
 }
 
@@ -902,8 +929,9 @@ function renderPlansList() {
   list.innerHTML = _botoes + filtered.map(p => {
     const st = getPlanStatus(p);
     const si = statusInfo[st];
-    const done = p.equipments ? p.equipments.filter(e=>isEquipDone(e,p.level)).length : 0;
-    const total = p.equipments ? p.equipments.length : 0;
+    const done = executaveis(p).filter(e=>isEquipDone(e,p.level)).length;
+    const total = executaveis(p).length;
+    const inop = (p.equipments||[]).filter(ehInoperante).length;
     const pct = total ? Math.round(done/total*100) : 0;
     const _estabs = [...new Set((p.equipments||[]).map(e=>e.estabelecimento).filter(Boolean))];
     const estabLabel = _estabs.length===1 ? _estabs[0] : _estabs.length>1 ? `${_estabs.length} estabelecimentos` : '';
@@ -923,6 +951,7 @@ function renderPlansList() {
         <div class="cluster">
           ${LEVEL_LABEL[p.level] ? `<span>${LEVEL_LABEL[p.level]}</span>` : ''}
           <span>${total} equipamentos</span>
+          ${inop ? `<span>⛔ ${inop} inoperante${inop!==1?'s':''}</span>` : ''}
           ${p.tech ? `<span class="truncate" title="${esc(p.tech)}">${esc(p.tech)}</span>` : ''}
         </div>
         <div style="display:flex;gap:6px;align-items:center">
@@ -988,7 +1017,8 @@ function renderBatchPanel() {
     return;
   }
   const db = getEffDB();
-  const equips = (db[contract] || []).filter(e=>equipamentoOperante(e));
+  const franquia = contratoComFranquia(contract);
+  const equips = (db[contract] || []).filter(e => franquia || equipamentoOperante(e));
   const byEstab = {};
   equips.forEach(e => {
     const est = e.estabelecimento || 'Sem estabelecimento';
@@ -1008,8 +1038,8 @@ function renderBatchPanel() {
       const n = batchAssignments[est] || '';
       return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:6px">
         <div style="flex:1">
-          <div style="font-size:12px;font-weight:600">${est}</div>
-          <div style="font-size:11px;color:#64748b">${byEstab[est].length} equipamento(s)</div>
+          <div style="font-size:12px;font-weight:600">${esc(est)}</div>
+          <div style="font-size:11px;color:#64748b">${byEstab[est].length} equipamento(s)${(() => { const n = byEstab[est].filter(e => !equipamentoOperante(e)).length; return n ? ` · ⛔ ${n} inoperante(s), listado(s) sem execução` : ''; })()}</div>
         </div>
         <div style="display:flex;gap:4px">
           ${[1,2,3].map(lv => `<button type="button" onclick="setBatchLevel('${est.replace(/'/g,"\\'")}',${lv})"
@@ -1115,11 +1145,15 @@ async function saveBatchPlans(btn) {
   const selected=document.getElementById('f-tech'),tech=selected.value;
   const techName=selected.selectedOptions[0]?.dataset?.name||tech,obs=document.getElementById('f-obs').value;
   if(!client || !period || !tech){showToast('Informe contrato, período e técnico responsável.');return;}
-  const equips=(getEffDB()[client]||[]).filter(e=>equipamentoOperante(e));
+  // Franquia: todos os equipamentos da unidade; o inoperante entra só
+  // listado (o servidor confere e marca de novo).
+  const franquia=contratoComFranquia(client);
+  const equips=(getEffDB()[client]||[]).filter(e=>franquia||equipamentoOperante(e));
   const candidates=Object.entries(batchAssignments).filter(([,level])=>level).map(([est,level])=>({
     id:genId(),client,period,level,tech,techName,techEmail:tech,obs,createdAt:Date.now(),_batchEstab:est,
     equipments:equips.filter(e=>(e.estabelecimento||'Sem estabelecimento')===est).map(e=>({
-      tag:e.tag,marca:e.marca,tipo:e.tipo,capacidade:e.capacidade,estabelecimento:e.estabelecimento,recinto:e.recinto,checks:{},photos:[]
+      tag:e.tag,marca:e.marca,tipo:e.tipo,capacidade:e.capacidade,estabelecimento:e.estabelecimento,recinto:e.recinto,checks:{},photos:[],
+      ...(equipamentoOperante(e)?{}:{inoperante:true})
     }))
   })).filter(p=>p.equipments.length);
   if(!candidates.length){showToast('Defina o nível para pelo menos um estabelecimento.');return;}
@@ -1260,6 +1294,17 @@ let _openExecCards = new Set([0]); // cards abertos na tela de execução (sobre
 // card no lugar nunca desalinha a lista.
 function renderExecCardHtml(plan, ei) {
   const equip = plan.equipments[ei];
+  if (ehInoperante(equip)) return { done: false, html: `<div class="exec-card" id="exec-card-${ei}" style="opacity:.75">
+      <div class="exec-header" style="cursor:default">
+        <div class="exec-equip-name">
+          <div class="exec-equip-tag">TAG ${esc(equip.tag)}</div>
+          <div class="exec-equip-recinto">${esc(equip.recinto || 'Recinto não informado')}</div>
+          <div class="exec-equip-info">${esc(equip.marca)} ${esc(equip.tipo)}</div>
+          <div class="exec-equip-info" style="color:var(--text-3)">${esc(nomeEstab(equip.estabelecimento))}</div>
+        </div>
+        <span style="font-size:11px;font-weight:700;color:var(--danger);white-space:nowrap">⛔ Inoperante — não executado</span>
+      </div>
+    </div>` };
   const prog = getEquipProgress(equip, plan.level);
   const done = isEquipDone(equip, plan.level);
   const pct = Math.round(prog.done/prog.total*100);
@@ -1307,8 +1352,8 @@ function renderExecCardHtml(plan, ei) {
         <div class="exec-progress-bar"><div class="exec-progress-fill" id="pbar-${ei}" style="width:${pct}%"></div></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
           <button class="chk-btn" onclick="showChecklistItems(${plan.level})">📋 Ver itens do checklist</button>
-          <button class="chk-btn" onclick="document.getElementById('photo-input-${ei}').click()">📷 Enviar foto${photos.length?` (${photos.length})`:''}</button>
-          <input type="file" id="photo-input-${ei}" accept="image/*" capture="environment" style="display:none" onchange="addEquipPhoto(${ei}, this.files[0])">
+          ${fotoPorEstabelecimento(plan) ? '' : `<button class="chk-btn" onclick="document.getElementById('photo-input-${ei}').click()">📷 Enviar foto${photos.length?` (${photos.length})`:''}</button>
+          <input type="file" id="photo-input-${ei}" accept="image/*" capture="environment" style="display:none" onchange="addEquipPhoto(${ei}, this.files[0])">`}
         </div>
         ${photosHtml}
         ${checkHtml}
@@ -1316,20 +1361,49 @@ function renderExecCardHtml(plan, ei) {
     </div>` };
 }
 
+// Estabelecimentos do plano, na ordem da lista (mesma chave que o servidor
+// usa para as fotos do estabelecimento: o texto do cadastro, '' se vazio).
+function estabsDoPlano(plan) {
+  return [...new Set(orderedEquipments(plan.equipments || []).map(({equip}) => String(equip.estabelecimento || '')))];
+}
+function blocoFotosEstabHtml(plan, est, i) {
+  const fotos = (plan.fotosUnidade || []).filter(p => p && p.estabelecimento === est);
+  const cheio = fotos.length >= 10;
+  return `<div class="exec-card" id="estab-fotos-${i}" style="padding:12px 14px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <div><div style="font-size:13px;font-weight:700">📷 Fotos do estabelecimento</div>
+        <div style="font-size:12px;color:var(--text-2)">${esc(nomeEstab(est))} · ${fotos.length}/10${fotos.length ? '' : ' · ⚠️ sem foto'}</div></div>
+      ${cheio ? '' : `<button class="chk-btn" style="min-height:40px" onclick="document.getElementById('estab-input-${i}').click()">📷 Enviar foto</button>
+      <input type="file" id="estab-input-${i}" accept="image/*" capture="environment" style="display:none" onchange="addEstabPhoto(${i}, this.files[0])">`}
+    </div>
+    ${fotos.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">${fotos.map(p => `<div style="width:90px;text-align:center">
+      <div style="position:relative;width:56px;height:56px;margin:0 auto">
+        <img ${fotoAttrs(p)} alt="Foto do estabelecimento" style="width:56px;height:56px;object-fit:cover;border-radius:6px;cursor:pointer" onclick="abrirLightboxDeImg(this,showPhotoZoom)">
+        <button data-pid="${esc(p.id)}" onclick="event.stopPropagation();removeEstabPhoto(this.dataset.pid)" aria-label="Remover foto" style="position:absolute;top:-6px;right:-6px;width:28px;height:28px;border-radius:50%;background:var(--danger);color:#fff;border:none;font-size:13px;cursor:pointer;line-height:1;display:flex;align-items:center;justify-content:center">×</button>
+      </div>
+      <div style="font-size:10px;line-height:1.3;margin-top:4px;overflow-wrap:anywhere;color:var(--text-3)">${photoSendLabel(p)}</div>
+    </div>`).join('')}</div>` : ''}
+  </div>`;
+}
 function renderExecList(plan) {
   let totalDone = 0;
-
-  document.getElementById('exec-total').textContent = plan.equipments.length;
+  const lista = executaveis(plan);
+  document.getElementById('exec-total').textContent = lista.length;
 
   const list = document.getElementById('exec-list');
-  list.innerHTML = orderedEquipments(plan.equipments).map(({ei}) => {
+  const sync = contratoComFranquia(plan.client) && !plan.finalizedAt
+    ? `<button class="chk-btn" style="width:100%;justify-content:center;min-height:44px;margin-bottom:10px" onclick="sincronizarEquipamentos(this)">🔄 Incluir equipamentos novos do cadastro</button>` : '';
+  const inop = (plan.equipments || []).filter(ehInoperante).length;
+  const aviso = inop ? `<div style="font-size:12px;color:var(--text-2);margin-bottom:10px">⛔ ${inop} equipamento(s) inoperante(s) listado(s) sem execução, fora do percentual.</div>` : '';
+  const fotosEstab = fotoPorEstabelecimento(plan) ? estabsDoPlano(plan).map((est, i) => blocoFotosEstabHtml(plan, est, i)).join('') : '';
+  list.innerHTML = sync + aviso + fotosEstab + orderedEquipments(plan.equipments).map(({ei}) => {
     const { done, html } = renderExecCardHtml(plan, ei);
     if (done) totalDone++;
     return html;
   }).join('');
   hidratarFotosDOM(list);
 
-  const pct = plan.equipments.length ? Math.round(totalDone/plan.equipments.length*100) : 0;
+  const pct = lista.length ? Math.round(totalDone/lista.length*100) : 0;
   document.getElementById('exec-done').textContent = totalDone;
   document.getElementById('exec-pct').textContent = pct + '%';
 }
@@ -1346,8 +1420,9 @@ function atualizarExecCard(plan, ei) {
   hidratarFotosDOM(document.getElementById(`exec-card-${ei}`));
 
   let totalDone = 0;
-  plan.equipments.forEach(equip => { if (isEquipDone(equip, plan.level)) totalDone++; });
-  const pct = plan.equipments.length ? Math.round(totalDone/plan.equipments.length*100) : 0;
+  const lista = executaveis(plan);
+  lista.forEach(equip => { if (isEquipDone(equip, plan.level)) totalDone++; });
+  const pct = lista.length ? Math.round(totalDone/lista.length*100) : 0;
   document.getElementById('exec-done').textContent = totalDone;
   document.getElementById('exec-pct').textContent = pct + '%';
 }
@@ -1534,6 +1609,84 @@ function addEquipPhoto(ei, file) {
   if (!file) return;
   const plan = plans.find(p=>p.id===currentPlanId);
   if (!plan) return;
+  prepararFoto(file, photo => {
+    const equip = plan.equipments[ei];
+    equip.photos = equip.photos || [];
+    equip.photos.push(photo);                              // local imediato: miniatura aparece
+    atualizarExecCard(plan, ei);
+    showToast(`📷 Foto adicionada${photo.geo?' (com localização)':''}`);
+    uploadEquipPhoto(plan, ei, photo);                     // dispara o upload PRIMEIRO
+    saveLocal();                                           // cache por último (nunca bloqueia o upload)
+  });
+}
+
+// Foto do estabelecimento (plano com fotos por estabelecimento): mesmo
+// preparo da foto do equipamento; vai pela rota própria /foto-unidade.
+function addEstabPhoto(i, file) {
+  if (!file) return;
+  const plan = plans.find(p=>p.id===currentPlanId);
+  if (!plan) return;
+  const est = estabsDoPlano(plan)[i];
+  if (est === undefined) return;
+  prepararFoto(file, async photo => {
+    photo.estabelecimento = est;
+    plan.fotosUnidade = [...(plan.fotosUnidade || []), photo];
+    renderExecList(plan); saveLocal();
+    setSync('saving', 'Enviando foto…');
+    try {
+      const resp = await DB.addPreventivaFotoUnidade(plan.id, est, photo);
+      if (resp?.photo) {
+        const idx = (plan.fotosUnidade || []).findIndex(p => p && p.id === photo.id);
+        if (idx >= 0) plan.fotosUnidade[idx] = { ...photo, ...resp.photo, dataUrl: photo.dataUrl };
+        if (resp.version !== undefined) plan._version = Math.max(plan._version || 0, resp.version);
+      }
+      saveLocal(); renderExecList(plan); setSync('saved', 'Foto enviada');
+    } catch (e) {
+      if (e.pending) { setSync('error', 'Foto guardada neste aparelho; envio pendente.', openPendingSends); return; }
+      plan.fotosUnidade = (plan.fotosUnidade || []).filter(p => p && p.id !== photo.id);
+      saveLocal(); renderExecList(plan);
+      setSync('error', 'Foto não enviada: ' + (e.message || 'falha')); showToast(e.message || 'Foto não enviada');
+    }
+  });
+}
+function removeEstabPhoto(photoId) {
+  const plan = plans.find(p=>p.id===currentPlanId);
+  if (!plan || !photoId) return;
+  const antes = plan.fotosUnidade || [];
+  plan.fotosUnidade = antes.filter(p => p && p.id !== photoId);
+  saveLocal(); renderExecList(plan);
+  const doDelete = async () => {
+    setSync('saving', 'Removendo foto…');
+    try { const r = await DB.delPreventivaFotoUnidade(plan.id, photoId); plan._version = Math.max(plan._version||0, r?.version||0); saveLocal(); setSync('saved', 'Foto removida'); }
+    catch (e) { setSync('error', 'Não removeu no servidor: ' + (e.message||'falha'), doDelete); }
+  };
+  doDelete();
+}
+
+async function sincronizarEquipamentos(btn) {
+  const plan = plans.find(p=>p.id===currentPlanId);
+  if (!plan) return;
+  if (plan._dirty) { showToast('Há alterações deste plano ainda não enviadas. Aguarde o envio e tente de novo.'); return; }
+  const restore = setActionBusy(btn, true, 'Conferindo o cadastro…');
+  try {
+    const r = await DB.sincronizarPreventiva(plan.id);
+    if (r?.record) {
+      const idx = plans.findIndex(p => p && p.id === plan.id);
+      if (idx >= 0) plans[idx] = hidratarPlanoLocal(r.record, plan);
+      saveLocal(); renderExecList(plans[idx]); updatePlanSummary(plans[idx]);
+    }
+    const partes = [];
+    if (r?.adicionados?.length) partes.push(`${r.adicionados.length} incluído(s)`);
+    if (r?.marcados?.length) partes.push(`${r.marcados.length} marcado(s) como inoperante`);
+    if (r?.liberados?.length) partes.push(`${r.liberados.length} voltou(aram) a operar`);
+    showToast(partes.length ? 'Plano atualizado: ' + partes.join(', ') : 'O plano já tem todos os equipamentos do cadastro.');
+  } catch (e) { showToast('Não foi possível conferir o cadastro: ' + (e.message || 'falha')); }
+  finally { restore(); }
+}
+
+// Lê a foto, reduz para 900 px, aplica a marca de localização e entrega o
+// objeto pronto para envio (equipamento ou estabelecimento).
+function prepararFoto(file, onPhoto) {
   getGeoTag().then(async geo => {
     const tile = geo ? await loadMapTile(geo.lat, geo.lng) : null;
     const reader = new FileReader();
@@ -1552,18 +1705,11 @@ function addEquipPhoto(ei, file) {
           canvas.width = w; canvas.height = h;
           canvas.getContext('2d').drawImage(img, 0, 0, w, h);
           if (geo) { try { drawGeoWatermark(canvas, geo, tile); } catch(e) {} }
-          const equip = plan.equipments[ei];
-          equip.photos = equip.photos || [];
-          const photo = {
+          onPhoto({
             id: 'ph-' + Date.now() + '-' + Math.random().toString(36).slice(2,8),
             dataUrl: canvas.toDataURL('image/jpeg', 0.75),
             name: file.name, addedAt: Date.now(), capturedAt: Date.now(), geo
-          };
-          equip.photos.push(photo);                              // local imediato: miniatura aparece
-          atualizarExecCard(plan, ei);
-          showToast(`📷 Foto adicionada${geo?' (com localização)':''}`);
-          uploadEquipPhoto(plan, ei, photo);                     // dispara o upload PRIMEIRO
-          saveLocal();                                           // cache por último (nunca bloqueia o upload)
+          });
         } catch(err) {
           showToast('⚠️ Falha ao processar a foto: ' + (err.message || err));
         }
@@ -1636,8 +1782,9 @@ function updateEquipProgress(ei, plan) {
 }
 
 function updatePlanSummary(plan) {
-  const totalDone = plan.equipments.filter(e=>isEquipDone(e,plan.level)).length;
-  const pct = plan.equipments.length ? Math.round(totalDone/plan.equipments.length*100) : 0;
+  const lista = executaveis(plan);
+  const totalDone = lista.filter(e=>isEquipDone(e,plan.level)).length;
+  const pct = lista.length ? Math.round(totalDone/lista.length*100) : 0;
   document.getElementById('exec-done').textContent = totalDone;
   document.getElementById('exec-pct').textContent = pct+'%';
 }
@@ -1651,8 +1798,16 @@ async function finalizePlan(btn) {
   const previousFinalizedAt=plan.finalizedAt;
   try {
     await assertPlanConfirmed(plan);
-    const missing=plan.equipments.filter(e=>!isEquipDone(e,plan.level)).length;
+    const missing=executaveis(plan).filter(e=>!isEquipDone(e,plan.level)).length;
     if(missing && !confirm(missing+' equipamento(s) ainda não foram concluídos. Finalizar mesmo assim?'))return;
+    // Foto exigida pelo contrato (modo gravado no plano na criação).
+    const semFoto = fotoPorEstabelecimento(plan)
+      ? estabsDoPlano(plan).filter(est => !(plan.fotosUnidade||[]).some(p => p && p.estabelecimento === est)).map(nomeEstab)
+      : plan.fotoPreventiva === 'equipamento'
+        ? executaveis(plan).filter(e => !(e.photos||[]).length).map(e => 'TAG ' + e.tag)
+        : [];
+    if(semFoto.length && !confirm((fotoPorEstabelecimento(plan) ? 'Estabelecimento(s) sem foto: ' : 'Equipamento(s) sem foto: ')
+      + semFoto.slice(0,10).join(', ') + (semFoto.length>10 ? ` e mais ${semFoto.length-10}` : '') + '. O contrato pede foto. Finalizar mesmo assim?'))return;
     plan.finalizedAt=Date.now();plan.updatedAt=Date.now();plan._dirty=true;
     saveLocal();setSync('saving','Finalizando e enviando ao servidor…');
     try {
@@ -1769,8 +1924,9 @@ async function generatePlanPDF(plan, sharedDoc, sharedSessao, stats) {
 
   // Cover
   header('Relatório de Execução');
-  const done = plan.equipments.filter(e=>isEquipDone(e,plan.level)).length;
-  const total = plan.equipments.length;
+  const done = executaveis(plan).filter(e=>isEquipDone(e,plan.level)).length;
+  const total = executaveis(plan).length;
+  const inopPdf = (plan.equipments||[]).filter(ehInoperante).length;
   const pct = total ? Math.round(done/total*100) : 0;
 
   doc.setFillColor(240,249,255);
@@ -1780,7 +1936,7 @@ async function generatePlanPDF(plan, sharedDoc, sharedSessao, stats) {
   doc.text('RESUMO DA EXECUÇÃO', M+4, y+7);
   doc.setFontSize(10); doc.setFont('helvetica','normal');
   doc.text(`Equipamentos concluídos: ${done} de ${total} (${pct}%)`, M+4, y+15);
-  doc.text(`Status: ${pct===100?'Concluída':'Em andamento'}`, M+4, y+22);
+  doc.text(`Status: ${pct===100?'Concluída':'Em andamento'}${inopPdf?` · Inoperantes (não executados): ${inopPdf}`:''}`, M+4, y+22);
   if(plan.obs) doc.text(`Obs: ${plan.obs}`, M+CW/2, y+22);
   y += 36;
 
@@ -1818,10 +1974,18 @@ async function generatePlanPDF(plan, sharedDoc, sharedSessao, stats) {
     doc.text(eq.tag, M+3, y+4.8);
     doc.text(`${eq.marca} ${eq.tipo}`.slice(0,24), M+CW*0.18, y+4.8);
     doc.text(eq.estabelecimento.slice(0,22), M+CW*0.52, y+4.8);
-    doc.text(`${prog.done}/${prog.total}`, M+CW*0.80, y+4.8);
     doc.setFont('helvetica','bold');
-    doc.setTextColor(eqDone?22:220, eqDone?163:38, eqDone?74:38);
-    doc.text(eqDone?'OK':'Pendente', M+CW-3, y+4.8, {align:'right'});
+    if (ehInoperante(eq)) {
+      doc.text('—', M+CW*0.80, y+4.8);
+      doc.setTextColor(100,116,139);
+      doc.text('Inoperante', M+CW-3, y+4.8, {align:'right'});
+    } else {
+      doc.setFont('helvetica','normal');
+      doc.text(`${prog.done}/${prog.total}`, M+CW*0.80, y+4.8);
+      doc.setFont('helvetica','bold');
+      doc.setTextColor(eqDone?22:220, eqDone?163:38, eqDone?74:38);
+      doc.text(eqDone?'OK':'Pendente', M+CW-3, y+4.8, {align:'right'});
+    }
     y+=7;
   });
 
@@ -1829,13 +1993,77 @@ async function generatePlanPDF(plan, sharedDoc, sharedSessao, stats) {
   // reduz com retry, progresso e cancelamento) em vez de fotoParaDataUrlPdf+
   // photoFit. `sharedSessao` (lote de printFilteredVolume) cobre o
   // relatório inteiro; sem ele, este plano abre/fecha a própria sessão.
-  const totalFotosPlano = plan.equipments.reduce((a,eq)=>a+(eq.photos?eq.photos.length:0),0);
+  const totalFotosPlano = plan.equipments.reduce((a,eq)=>a+(eq.photos?eq.photos.length:0),0) + (plan.fotosUnidade||[]).length;
   const sessao = sharedSessao || iniciarSessaoPdf({ rotulo: 'preventiva', totalFotos: totalFotosPlano });
   if (!sessao) return;
   if (!sharedSessao) { await sessao.abrir(); sessao.etapaPrecalculo(1); }
   let falhasFoto = 0;
+  // Grade de fotos (3 por linha) com localização e assinatura de cada uma —
+  // a mesma para as fotos do equipamento e as do estabelecimento.
+  async function gradeFotos(fotos, rotulo, cont) {
+    if (y>240) { doc.addPage(); y=M; header(cont); }
+    doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor(30,30,30);
+    doc.text(`${rotulo} (${fotos.length})`, M, y); y+=5;
+    const cols=3, gap=6, capH=8, cellW=(CW-gap*(cols-1))/cols, maxH=90;
+    const preparadas = [];
+    for (const p of fotos) {
+      if (sessao.cancelada) break;
+      const prep = await sessao.processarFoto(p);
+      if (prep.falhou) falhasFoto++;
+      preparadas.push(prep);
+    }
+    if (sessao.cancelada) throw new Error('Geração cancelada.');
+    const sized = fotos.map((p,pi) => {
+      const prep = preparadas[pi];
+      if (prep.falhou) return { p, falhou:true, w:cellW, h:Math.min(cellW*0.75, maxH) };
+      let w=cellW, h=cellW*prep.h/prep.w;
+      if (h>maxH) { h=maxH; w=maxH*prep.w/prep.h; }
+      return { p, bytes:prep.bytes, w, h };
+    });
+    for (let i=0; i<sized.length; i+=cols) {
+      const rowItems = sized.slice(i, i+cols);
+      const rowH = Math.max.apply(null, rowItems.map(it=>it.h));
+      if (y + rowH + capH > 272) { doc.addPage(); y=M; header(cont); }
+      rowItems.forEach((it, c) => {
+        const cellX = M + c*(cellW+gap);
+        const ix = cellX + (cellW - it.w)/2;
+        if (it.falhou) sessao.desenharFotoIndisponivel(doc, ix, y, it.w, it.h, cont.replace(' (cont.)', ''));
+        else try { doc.addImage(it.bytes, 'JPEG', ix, y, it.w, it.h); } catch(e) { falhasFoto++; }
+        if (it.p.geo) {
+          doc.setFontSize(6); doc.setFont('helvetica','normal'); doc.setTextColor(37,99,235);
+          const label = it.p.geo.shortAddress || `${it.p.geo.lat.toFixed(5)}, ${it.p.geo.lng.toFixed(5)}`;
+          const lines = doc.splitTextToSize(label, cellW).slice(0,2);
+          doc.textWithLink(lines[0], cellX, y+rowH+3, { url: `https://maps.google.com/?q=${it.p.geo.lat},${it.p.geo.lng}` });
+          if (lines[1]) doc.text(lines[1], cellX, y+rowH+6);
+          doc.setTextColor(0,0,0);
+        }
+      });
+      y += rowH + capH + 4;
+    }
+    if (fotos.some(p=>p&&p.sig)) {
+      if (y > 272) { doc.addPage(); y=M; header(cont); }
+      doc.setFontSize(6.5); doc.setFont('helvetica','normal'); doc.setTextColor(120,120,120);
+      fotos.forEach((p,idx)=>{
+        if(!p||!p.sig) return;
+        const dt=new Date(p.sig.at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
+        doc.text(`Foto ${idx+1} — assinada por ${p.sig.by||'?'} (${p.sig.role||''}) · ${dt} · HMAC ${(p.sig.hash||'').slice(0,8)} [${p.sig.keyId||'legacy'}]`, M, y);
+        y+=3.6;
+      });
+      doc.setTextColor(0,0,0); y+=2;
+    }
+  }
   try {
+  // Fotos do estabelecimento (plano com fotos por estabelecimento).
+  if (fotoPorEstabelecimento(plan)) {
+    for (const est of estabsDoPlano(plan)) {
+      const fotos = (plan.fotosUnidade||[]).filter(p => p && p.estabelecimento === est);
+      doc.addPage(); y=M; header(`Estabelecimento: ${nomeEstab(est)}`);
+      if (fotos.length) await gradeFotos(fotos, 'Fotos do estabelecimento', `${nomeEstab(est)} (cont.)`);
+      else { doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.setTextColor(220,38,38); doc.text('Sem foto do estabelecimento.', M, y+4); doc.setTextColor(0,0,0); y+=10; }
+    }
+  }
   for (const {equip:eq} of orderedEquipments(plan.equipments)) {
+    if (ehInoperante(eq)) continue;   // listado na tabela; sem execução
     doc.addPage(); y=M; header(`TAG ${eq.tag}`);
     doc.setFillColor(240,249,255); doc.rect(M,y,CW,26,'F');
     doc.setTextColor(30,30,30); doc.setFontSize(10); doc.setFont('helvetica','bold');
@@ -1891,60 +2119,8 @@ async function generatePlanPDF(plan, sharedDoc, sharedSessao, stats) {
       }
     }
 
-    // Fotos anexadas do equipamento
-    if (eq.photos && eq.photos.length) {
-      if (y>240) { doc.addPage(); y=M; header(`TAG ${eq.tag} (cont.)`); }
-      doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor(30,30,30);
-      doc.text(`Fotos (${eq.photos.length})`, M, y); y+=5;
-      const cols=3, gap=6, capH=8, cellW=(CW-gap*(cols-1))/cols, maxH=90;
-      const preparadas = [];
-      for (const p of eq.photos) {
-        if (sessao.cancelada) break;
-        const prep = await sessao.processarFoto(p);
-        if (prep.falhou) falhasFoto++;
-        preparadas.push(prep);
-      }
-      if (sessao.cancelada) throw new Error('Geração cancelada.');
-      const sized = eq.photos.map((p,pi) => {
-        const prep = preparadas[pi];
-        if (prep.falhou) return { p, falhou:true, w:cellW, h:Math.min(cellW*0.75, maxH) };
-        let w=cellW, h=cellW*prep.h/prep.w;
-        if (h>maxH) { h=maxH; w=maxH*prep.w/prep.h; }
-        return { p, bytes:prep.bytes, w, h };
-      });
-      for (let i=0; i<sized.length; i+=cols) {
-        const rowItems = sized.slice(i, i+cols);
-        const rowH = Math.max.apply(null, rowItems.map(it=>it.h));
-        if (y + rowH + capH > 272) { doc.addPage(); y=M; header(`TAG ${eq.tag} (cont.)`); }
-        rowItems.forEach((it, c) => {
-          const cellX = M + c*(cellW+gap);
-          const ix = cellX + (cellW - it.w)/2;
-          if (it.falhou) sessao.desenharFotoIndisponivel(doc, ix, y, it.w, it.h, eq.tag);
-          else try { doc.addImage(it.bytes, 'JPEG', ix, y, it.w, it.h); } catch(e) { falhasFoto++; }
-          if (it.p.geo) {
-            doc.setFontSize(6); doc.setFont('helvetica','normal'); doc.setTextColor(37,99,235);
-            const label = it.p.geo.shortAddress || `${it.p.geo.lat.toFixed(5)}, ${it.p.geo.lng.toFixed(5)}`;
-            const lines = doc.splitTextToSize(label, cellW).slice(0,2);
-            doc.textWithLink(lines[0], cellX, y+rowH+3, { url: `https://maps.google.com/?q=${it.p.geo.lat},${it.p.geo.lng}` });
-            if (lines[1]) doc.text(lines[1], cellX, y+rowH+6);
-            doc.setTextColor(0,0,0);
-          }
-        });
-        y += rowH + capH + 4;
-      }
-      // Assinaturas das fotos (autor, perfil, data/hora, HMAC + keyId)
-      if (eq.photos.some(p=>p&&p.sig)) {
-        if (y > 272) { doc.addPage(); y=M; header(`TAG ${eq.tag} (cont.)`); }
-        doc.setFontSize(6.5); doc.setFont('helvetica','normal'); doc.setTextColor(120,120,120);
-        eq.photos.forEach((p,idx)=>{
-          if(!p||!p.sig) return;
-          const dt=new Date(p.sig.at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
-          doc.text(`Foto ${idx+1} — assinada por ${p.sig.by||'?'} (${p.sig.role||''}) · ${dt} · HMAC ${(p.sig.hash||'').slice(0,8)} [${p.sig.keyId||'legacy'}]`, M, y);
-          y+=3.6;
-        });
-        doc.setTextColor(0,0,0); y+=2;
-      }
-    }
+    // Fotos anexadas do equipamento (assinaturas: autor, perfil, data/hora, HMAC + keyId)
+    if (eq.photos && eq.photos.length) await gradeFotos(eq.photos, 'Fotos', `TAG ${eq.tag} (cont.)`);
   }
   } finally {
     if (!sharedSessao) { sessao.etapaMontagem(1); sessao.etapaSaida(1); await sessao.finalizar(); }
@@ -1975,7 +2151,7 @@ async function printFilteredPDF() {
   const selected = getFiltered();
   if (!selected.length) { showToast('Nenhum plano para o relatório'); return; }
   if (selected.length > 10 && !confirm(`Serão gerados ${Math.ceil(selected.length/10)} volumes, com até 10 planos cada, para limitar o uso de memória. Continuar?`)) return;
-  const totalFotosRelatorio = selected.reduce((a,p)=>a+(p.equipments||[]).reduce((b,eq)=>b+(eq.photos?eq.photos.length:0),0),0);
+  const totalFotosRelatorio = selected.reduce((a,p)=>a+(p.equipments||[]).reduce((b,eq)=>b+(eq.photos?eq.photos.length:0),0)+(p.fotosUnidade||[]).length,0);
   const sessao = iniciarSessaoPdf({ rotulo: 'relatório de preventivas', totalFotos: totalFotosRelatorio });
   if (!sessao) return;
   await sessao.abrir();

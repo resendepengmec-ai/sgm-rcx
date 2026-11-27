@@ -186,6 +186,14 @@ body{padding-bottom:80px;background:var(--bg);color:var(--text);}
           <div style="font-size:12px;color:var(--text-3);margin-top:4px">Vale para os planos criados daqui em diante; cada plano guarda a lista com que foi criado. "Por família" usa a inspeção geral enquanto a família não tiver checklist próprio.</div>
         </div>
         <div class="field" style="grid-column:1/-1">
+          <label for="f-foto-preventiva">Fotos da preventiva</label>
+          <select id="f-foto-preventiva">
+            <option value="equipamento">Por equipamento</option>
+            <option value="estabelecimento">Por estabelecimento</option>
+          </select>
+          <div style="font-size:12px;color:var(--text-3);margin-top:4px">Por equipamento: até 3 fotos em cada equipamento. Por estabelecimento: até 10 fotos da unidade, sem foto por equipamento. Ao finalizar, o sistema avisa o que ficou sem foto. Vale para os planos criados daqui em diante.</div>
+        </div>
+        <div class="field" style="grid-column:1/-1">
           <label for="f-modelo-corretiva">Modelo de corretiva</label>
           <select id="f-modelo-corretiva" onchange="mostrarMotivoModeloCorretiva()">
             <option value="lista">Lista de serviços com preço (padrão)</option>
@@ -975,6 +983,7 @@ function openNewContract() {
   document.getElementById('f-assinatura-cliente').checked = false;
   document.getElementById('f-whatsapp-confirmacao').value = '';
   document.getElementById('f-checklist-padrao').value = 'split';
+  document.getElementById('f-foto-preventiva').value = 'equipamento';
   _modeloCorretivaCarregado = null;
   document.getElementById('f-modelo-corretiva').value = 'lista';
   document.getElementById('f-motivo-modelo-corretiva').value = '';
@@ -1014,6 +1023,7 @@ async function openEdit(id) {
   document.getElementById('f-assinatura-cliente').checked = !!c.assinaturaClientePorEstab;
   document.getElementById('f-whatsapp-confirmacao').value = c.whatsappConfirmacao || '';
   document.getElementById('f-checklist-padrao').value = c.checklistPadrao || 'split';
+  document.getElementById('f-foto-preventiva').value = c.fotoPreventiva || 'equipamento';
   _modeloCorretivaCarregado = c.modeloCorretiva || 'lista';
   document.getElementById('f-modelo-corretiva').value = _modeloCorretivaCarregado;
   document.getElementById('f-motivo-modelo-corretiva').value = '';
@@ -1067,6 +1077,7 @@ async function saveContract(btn) {
     assinaturaClientePorEstab: document.getElementById('f-assinatura-cliente').checked,
     whatsappConfirmacao: document.getElementById('f-whatsapp-confirmacao').value.trim(),
     checklistPadrao: document.getElementById('f-checklist-padrao').value,
+    fotoPreventiva: document.getElementById('f-foto-preventiva').value,
     modeloCorretiva: document.getElementById('f-modelo-corretiva').value,
     ...(_mudouModeloCorretiva() ? { motivoModeloCorretiva: motivoModelo } : {}),
     // Só manda o campo quando é admin que está salvando — pra quem mais

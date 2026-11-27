@@ -426,7 +426,7 @@ function montarResumoModulos(fChamados, fRegistros, fPreventiva, fMovimentos, sn
     registros: () => 0,
     preventiva: (items, st) => items
       .filter(p => prevStatusOf(p) === st)
-      .reduce((s,p) => s + (p.equipments||[]).length, 0),
+      .reduce((s,p) => s + (p.equipments||[]).filter(e => !e?.inoperante).length, 0),
     movimentacao: (items, st) => items.filter(m => statusDoItem.movimentacao(m) === st).length,
   };
   return MODULOS_RELATORIO.filter(m => moduloHabilitado(m.chave, snap)).map(m => {
@@ -607,7 +607,7 @@ const _dados = { chamados: [], registros: [], preventiva: [], movimentacoes: [] 
 // Remove as fotos para o cache de reserva. Só o que é leve fica no disco.
 function _semFotos(lista) {
   return (lista || []).map(r => {
-    const { photos, ...resto } = r || {};
+    const { photos, fotosUnidade, ...resto } = r || {};
     if (Array.isArray(resto.equipments)) {
       resto.equipments = resto.equipments.map(e => {
         const { photos: _p, ...eq } = e || {}; return eq;
@@ -1179,8 +1179,9 @@ function prevPeriodOf(plan) {
 }
 
 // Quantos equipamentos do plano estão concluídos e o total.
+// Inoperante (contrato com franquia) fica listado no plano, fora da conta.
 function prevProgress(plan) {
-  const eqs = plan.equipments || [];
+  const eqs = (plan.equipments || []).filter(e => !e?.inoperante);
   const done = eqs.filter(e => isEquipDonePrev(e, plan.level)).length;
   return { done, total: eqs.length };
 }
@@ -1232,8 +1233,10 @@ async function renderPreventivaPlanDetail(doc, plan, sessao) {
 
   header('Relatório de Execução');
   const equipamentos = plan.equipments || [];
-  const done = equipamentos.filter(e=>isEquipDonePrev(e,plan.level)).length;
-  const total = equipamentos.length;
+  const executaveisPdf = equipamentos.filter(e => !e?.inoperante);
+  const inopPdf = equipamentos.length - executaveisPdf.length;
+  const done = executaveisPdf.filter(e=>isEquipDonePrev(e,plan.level)).length;
+  const total = executaveisPdf.length;
   const pct = total ? Math.round(done/total*100) : 0;
 
   doc.setFillColor(240,249,255);
@@ -1243,7 +1246,7 @@ async function renderPreventivaPlanDetail(doc, plan, sessao) {
   doc.text('RESUMO DA EXECUÇÃO', M+4, y+7);
   doc.setFontSize(10); doc.setFont('helvetica','normal');
   doc.text(`Equipamentos concluídos: ${done} de ${total} (${pct}%)`, M+4, y+15);
-  doc.text(`Status: ${pct===100?'Concluída':'Em andamento'}`, M+4, y+22);
+  doc.text(`Status: ${pct===100?'Concluída':'Em andamento'}${inopPdf?` · Inoperantes (não executados): ${inopPdf}`:''}`, M+4, y+22);
   if(plan.obs) doc.text(`Obs: ${esc ? esc(plan.obs) : plan.obs}`, M+CW/2, y+22);
   y += 36;
 
@@ -1273,14 +1276,36 @@ async function renderPreventivaPlanDetail(doc, plan, sessao) {
     doc.text(eq.tag||'—', M+3, y+4.8);
     doc.text(`${eq.marca||''} ${eq.tipo||''}`.slice(0,24), M+CW*0.18, y+4.8);
     doc.text((eq.estabelecimento||'').slice(0,22), M+CW*0.52, y+4.8);
-    doc.text(`${prog.done}/${prog.total}`, M+CW*0.80, y+4.8);
-    doc.setFont('helvetica','bold');
-    doc.setTextColor(eqDone?22:220, eqDone?163:38, eqDone?74:38);
-    doc.text(eqDone?'OK':'Pendente', M+CW-3, y+4.8, {align:'right'});
+    if (eq.inoperante) {
+      doc.text('—', M+CW*0.80, y+4.8);
+      doc.setFont('helvetica','bold'); doc.setTextColor(100,116,139);
+      doc.text('Inoperante', M+CW-3, y+4.8, {align:'right'});
+    } else {
+      doc.text(`${prog.done}/${prog.total}`, M+CW*0.80, y+4.8);
+      doc.setFont('helvetica','bold');
+      doc.setTextColor(eqDone?22:220, eqDone?163:38, eqDone?74:38);
+      doc.text(eqDone?'OK':'Pendente', M+CW-3, y+4.8, {align:'right'});
+    }
     y+=7;
   });
 
+  // Fotos do estabelecimento (plano com fotos por estabelecimento).
+  if (plan.fotoPreventiva === 'estabelecimento') {
+    const estabs = [...new Set(equipamentos.map(e => String(e.estabelecimento || '')))];
+    for (const est of estabs) {
+      const fotos = (plan.fotosUnidade || []).filter(p => p && p.estabelecimento === est);
+      const nome = est || 'Estabelecimento não informado';
+      doc.addPage(); y=M; header(`Estabelecimento: ${nome}`);
+      doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor(fotos.length?30:220, fotos.length?30:38, fotos.length?30:38);
+      doc.text(fotos.length ? `Fotos do estabelecimento (${fotos.length})` : 'Sem foto do estabelecimento.', M, y); y+=5;
+      doc.setTextColor(0,0,0);
+      if (fotos.length) y = await gradeDeFotos(doc, fotos, { y, M, CW, cols: 3, maxH: 90, limiteY: 272, sessao,
+            header: (yy) => { header(`${nome} (cont.)`); return yy; } });
+    }
+  }
+
   for (const eq of equipamentos) {
+    if (eq.inoperante) continue;   // listado na tabela; sem execução
     doc.addPage(); y=M; header(`TAG ${eq.tag||'—'}`);
     doc.setFillColor(240,249,255); doc.rect(M,y,CW,26,'F');
     doc.setTextColor(30,30,30); doc.setFontSize(10); doc.setFont('helvetica','bold');
@@ -1408,7 +1433,7 @@ async function generatePDF() {
   const totalFotosRelatorio =
     chamados.reduce((a,c)=>a+(c.photos?c.photos.length:0),0) +
     registros.reduce((a,r)=>a+(r.photos?r.photos.length:0),0) +
-    preventiva.reduce((a,p)=>a+(p.equipments||[]).reduce((b,eq)=>b+(eq.photos?eq.photos.length:0),0),0);
+    preventiva.reduce((a,p)=>a+(p.equipments||[]).reduce((b,eq)=>b+(eq.photos?eq.photos.length:0),0)+(p.fotosUnidade||[]).length,0);
   const sessao = iniciarSessaoPdf({ rotulo: 'relatório gerencial', totalFotos: totalFotosRelatorio });
   if (!sessao) return;
   await sessao.abrir();

@@ -1297,6 +1297,13 @@ const DB = {
   // Remoção incremental e determinística de UMA foto de preventiva
   delPreventivaFoto: (id, ei, photoId) => reliableWrite('DELETE',`/preventiva/${id}/equip/${ei}/foto/${encodeURIComponent(photoId)}`,null,'preventiva:'+id),
 
+  // Fotos do estabelecimento (plano com fotos por estabelecimento)
+  addPreventivaFotoUnidade: async (id,estabelecimento,photo) => {const r=await reliableWrite('POST',`/preventiva/${id}/foto-unidade`,{estabelecimento,photo},'preventiva:'+id);if(r?.photo)r.photo=restoreLocalBytes(r.photo,photo);return r;},
+  delPreventivaFotoUnidade: (id, photoId) => reliableWrite('DELETE',`/preventiva/${id}/foto-unidade/${encodeURIComponent(photoId)}`,null,'preventiva:'+id),
+  // Inclui no plano os equipamentos novos do cadastro (contrato com franquia).
+  // Direto, sem fila: só faz sentido com o servidor respondendo.
+  sincronizarPreventiva: id => API.post(`/preventiva/${id}/sincronizar-equipamentos`, {}),
+
   // ── QAI (Qualidade do Ar Interior) ────────────────────────────────
   // Rotas próprias em /api/qai, fora do CRUD genérico acima — RBAC do
   // backend já restringe tudo a gestor pra cima (authz.GESTOR_ACIMA).
