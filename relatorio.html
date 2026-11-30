@@ -607,7 +607,7 @@ const _dados = { chamados: [], registros: [], preventiva: [], movimentacoes: [] 
 // Remove as fotos para o cache de reserva. Só o que é leve fica no disco.
 function _semFotos(lista) {
   return (lista || []).map(r => {
-    const { photos, fotosUnidade, ...resto } = r || {};
+    const { photos, fotosUnidade, fotosNC, ...resto } = r || {};
     if (Array.isArray(resto.equipments)) {
       resto.equipments = resto.equipments.map(e => {
         const { photos: _p, ...eq } = e || {}; return eq;
@@ -1317,9 +1317,9 @@ async function renderPreventivaPlanDetail(doc, plan, sessao) {
     doc.text(`${eq.estabelecimento||''} · ${eq.recinto||''}`, M+CW/2, y+20);
     y+=32;
 
-    const levelGroups = [{lv:1, items:itensChecklist(plan, 1)}];
-    if(plan.level>=2) levelGroups.push({lv:2, items:itensChecklist(plan, 2)});
-    if(plan.level>=3) levelGroups.push({lv:3, items:itensChecklist(plan, 3)});
+    const levelGroups = [{lv:1, items:linhasChecklistPdf(plan,eq,1)||itensChecklist(plan, 1)}];
+    if(plan.level>=2) levelGroups.push({lv:2, items:linhasChecklistPdf(plan,eq,2)||itensChecklist(plan, 2)});
+    if(plan.level>=3) levelGroups.push({lv:3, items:linhasChecklistPdf(plan,eq,3)||itensChecklist(plan, 3)});
 
     levelGroups.forEach(({lv, items:lvItems}) => {
       if(y>250){doc.addPage();y=M;header(`TAG ${eq.tag||'—'} (cont.)`);}
@@ -1349,6 +1349,13 @@ async function renderPreventivaPlanDetail(doc, plan, sessao) {
       // Mesma grade dos demais relatórios — e agora com o formato da
       // imagem deduzido, em vez de 'JPEG' fixo.
       y = await gradeDeFotos(doc, eq.photos, { y, M, CW, cols: 3, maxH: 90, limiteY: 272, sessao,
+            header: (yy) => { header(`TAG ${eq.tag||'—'} (cont.)`); return yy; } });
+    }
+    for (const g of gruposFotosNC(plan, eq)) {
+      if (y>240) { doc.addPage(); y=M; header(`TAG ${eq.tag||'—'} (cont.)`); }
+      doc.setFont('helvetica','bold'); doc.setFontSize(10); doc.setTextColor(30,30,30);
+      doc.text(`NC: ${g.item.item.slice(0, 75)} (${g.fotos.length})`, M, y); y+=5;
+      y = await gradeDeFotos(doc, g.fotos, { y, M, CW, cols: 3, maxH: 90, limiteY: 272, sessao,
             header: (yy) => { header(`TAG ${eq.tag||'—'} (cont.)`); return yy; } });
     }
   }
@@ -1433,7 +1440,7 @@ async function generatePDF() {
   const totalFotosRelatorio =
     chamados.reduce((a,c)=>a+(c.photos?c.photos.length:0),0) +
     registros.reduce((a,r)=>a+(r.photos?r.photos.length:0),0) +
-    preventiva.reduce((a,p)=>a+(p.equipments||[]).reduce((b,eq)=>b+(eq.photos?eq.photos.length:0),0)+(p.fotosUnidade||[]).length,0);
+    preventiva.reduce((a,p)=>a+(p.equipments||[]).reduce((b,eq)=>b+(eq.photos?eq.photos.length:0),0)+(p.fotosUnidade||[]).length+(p.fotosNC||[]).length,0);
   const sessao = iniciarSessaoPdf({ rotulo: 'relatório gerencial', totalFotos: totalFotosRelatorio });
   if (!sessao) return;
   await sessao.abrir();

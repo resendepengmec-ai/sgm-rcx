@@ -131,6 +131,14 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 .chk-actions{display:flex;gap:6px;margin-top:6px;}
 .chk-btn{font-size:11px;font-weight:600;padding:3px 10px;border-radius:99px;border:1.5px solid var(--border);background:none;cursor:pointer;color:var(--text-2);}
 .chk-btn.active-ok{background:var(--success-bg);border-color:var(--success);color:var(--success);}
+.pfi{border-top:1px solid var(--border);padding:10px 0;}
+.pfi-txt{font-size:13px;line-height:1.4;margin-bottom:6px;overflow-wrap:anywhere;}
+.pfi-ops{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
+.pfi .chk-btn{min-height:40px;min-width:48px;font-size:12px;}
+.pfi input[type=text],.pfi input[type=date]{width:130px;min-height:40px;font-size:16px;padding:6px 10px;}
+.pfi textarea{width:100%;min-height:60px;font-size:16px;padding:8px 10px;margin-top:8px;}
+.chk-btn.active-nc{background:#fef2f2;border-color:var(--danger);color:var(--danger);}
+.chk-critico{font-size:10px;font-weight:700;color:#9a3412;background:#ffedd5;border-radius:99px;padding:2px 8px;white-space:nowrap;}
 .chk-btn.active-na{background:#f1f5f9;border-color:#94a3b8;color:#64748b;}
 
 /* Filter bar */
@@ -397,7 +405,7 @@ let plans = safeLocalStorageGetJSON('prev_plans', []);
 
 // Marcador de build: permite confirmar num relance qual versão está no ar
 // (útil porque o Safari do iOS costuma servir HTML antigo do cache).
-const APP_BUILD = '2026-11-27.1';
+const APP_BUILD = '2026-11-30.1';
 try {
   window.__SGM_BUILD = APP_BUILD;
   console.log('SGM preventiva build', APP_BUILD);
@@ -575,6 +583,7 @@ window.addEventListener('sgm:confirmed',event=>{
   const plan=plans.find(p=>p.id===entity.slice('preventiva:'.length));
   if(!plan)return;
   plan._version=Math.max(plan._version||0,response?.version||response?.record?._version||0);
+  adotarRespostaChecklist(plan,event.detail?.operation,response);
   if(response?.photo && response.ei!==undefined) {
     const eq=plan.equipments?.[response.ei];
     const photo=eq?.photos?.find(p=>p.id===response.photo.id);
@@ -643,6 +652,9 @@ function stripSyncedPhotos(plan) {
   // Fotos do estabelecimento vão só pela rota própria; o servidor ignora
   // estas no salvamento geral, então nem saem do aparelho por aqui.
   delete clone.fotosUnidade;
+  // Idem para o checklist por família (modelo, respostas e fotos de NC).
+  delete clone.porItem;
+  if (porFamilia(plan)) { delete clone.checklist; delete clone.fotosNC; }
   return clone;
 }
 
@@ -665,6 +677,7 @@ function _cacheClone(plan, dropAllPhotos) {
       eq && Array.isArray(eq.photos) ? Object.assign({}, eq, { photos: lighten(eq.photos) }) : eq);
   if (Array.isArray(plan.photos)) clone.photos = lighten(plan.photos);
   if (Array.isArray(plan.fotosUnidade)) clone.fotosUnidade = lighten(plan.fotosUnidade);
+  if (Array.isArray(plan.fotosNC)) clone.fotosNC = lighten(plan.fotosNC);
   return clone;
 }
 function saveLocal() {
@@ -703,8 +716,12 @@ function hidratarPlanoLocal(localPlan, serverPlan) {
   return Object.assign({}, localPlan, {
     ...(fotosUnidade ? { fotosUnidade } : {}),
     ...(serverPlan.fotoPreventiva ? { fotoPreventiva: serverPlan.fotoPreventiva } : {}),
+    ...(serverPlan.checklist ? { checklist: serverPlan.checklist } : {}),
+    ...(serverPlan.fotosNC ? { fotosNC: hidratarFotosLocais(serverPlan.fotosNC, localPlan.fotosNC || []) } : {}),
     equipments: localPlan.equipments.map((eq, i) => {
       const remote = se[i];
+      if (eq && remote && porFamilia(serverPlan) && eq.tag === remote.tag)
+        eq = Object.assign({}, eq, { respostas: remote.respostas || eq.respostas, checks: remote.checks || {}, checklistFamilia: remote.checklistFamilia });
       if (!eq || !remote || !Array.isArray(eq.photos)) return eq;
       return Object.assign({}, eq, { photos: hidratarFotosLocais(eq.photos, remote.photos) });
     }),
@@ -723,6 +740,14 @@ function mergePlans(local, server) {
     const lu = lp.updatedAt || 0;
     const su = sp.updatedAt || sp.finalizedAt || sp.createdAt || 0;
     if (lp._dirty) byId.set(lp.id, hidratarPlanoLocal(lp, sp));
+    // O resumo da lista não traz o checklist por família: sem conexão, a
+    // cópia já baixada é o que permite responder em campo.
+    else if (sp.porItem && porFamilia(lp)) {
+      const porTag = new Map(lp.equipments.filter(Boolean).map(e => [e.tag, e]));
+      byId.set(lp.id, { ...sp, checklist: lp.checklist, ...(lp.fotosNC ? { fotosNC: lp.fotosNC } : {}),
+        equipments: sp.equipments.map(e => { const l = porTag.get(e.tag);
+          return l ? { ...e, respostas: l.respostas, checklistFamilia: l.checklistFamilia } : e; }) });
+    }
   });
   return Array.from(byId.values());
 }
@@ -762,6 +787,7 @@ try { guardaDeModulo('preventiva'); } catch (e) {}
     if (currentPlanId) { const p = plans.find(x=>x.id===currentPlanId); if (p) renderExecList(p); }
     renderPlansList();
     resyncDirty().catch(e=>setSync('error',e.message,openPendingSends));
+    baixarChecklistsDoTecnico();
   }).catch(() => {});
   const chip = document.getElementById('user-chip');
   const r = ROLES[user.role] || {};
@@ -850,6 +876,10 @@ function contratoDoCache(numero) {
     || safeLocalStorageGetJSON('smm_contracts', []).find(c => c.numero === numero) || null;
 }
 const contratoComFranquia = numero => contratoDoCache(numero)?.modeloCorretiva === 'franquia';
+const porFamilia = plan => Array.isArray(plan?.checklist?.modelo);
+// Plano por família cujo checklist ainda não chegou a este aparelho.
+const checklistAusente = plan => !porFamilia(plan) && !!plan && (plan.porItem ||
+  (!plan.checklist && plan._dirty && plan._version === undefined && contratoDoCache(plan.client)?.checklistPadrao === 'familia'));
 const fotoPorEstabelecimento = plan => plan?.fotoPreventiva === 'estabelecimento';
 const nomeEstab = est => est || 'Estabelecimento não informado';
 
@@ -1247,6 +1277,7 @@ async function hydratePlanDetail(id) {
     plans[idx] = local && (local._dirty || localStamp > serverStamp)
       ? hidratarPlanoLocal(local, detail)
       : detail;
+    if (porFamilia(plans[idx])) await reaplicarPendentes(plans[idx]);
     saveLocal();
     if (currentPlanId === id) {
       renderExecHeader(plans[idx]);
@@ -1310,7 +1341,9 @@ function renderExecCardHtml(plan, ei) {
   const pct = Math.round(prog.done/prog.total*100);
 
   const levels = getLevelsFor(plan.level);
-  let checkHtml = levels.map(lv => {
+  let checkHtml = porFamilia(plan) ? corpoChecklistHtml(plan, ei)
+    : checklistAusente(plan) ? '<div style="font-size:13px;color:var(--text-2);padding:8px 0">⏳ O checklist deste plano ainda não foi baixado. Conecte-se e abra o plano uma vez.</div>'
+    : levels.map(lv => {
     const doneLv = equip.checks && equip.checks[lv] === true;
     return `
       <div class="chk-level-title">
@@ -1342,16 +1375,18 @@ function renderExecCardHtml(plan, ei) {
           <div class="exec-equip-recinto">${esc(equip.recinto || 'Recinto não informado')}</div>
           <div class="exec-equip-info">${esc(equip.marca)} ${esc(equip.tipo)}${equip.capacidade?' · '+esc(equip.capacidade)+' BTU':''}</div>
           <div class="exec-equip-info" style="color:var(--text-3)">${esc(equip.estabelecimento || 'Estabelecimento não informado')}</div>
+          ${porFamilia(plan) ? `<div class="exec-equip-info">📋 ${esc(NOMES_CHECKLIST[equip.checklistFamilia] || 'Geral')}</div>` : ''}
         </div>
         <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">
           <div class="exec-progress">${prog.done}/${prog.total} níveis</div>
+          ${(() => { const n = Object.values(equip.respostas || {}).filter(r => r?.r === 'NC').length; return n ? `<span style="font-size:11px;font-weight:700;color:var(--danger)">⚠️ ${n} NC</span>` : ''; })()}
           ${done?'<span style="font-size:11px;font-weight:700;color:var(--success)">✅ OK</span>':''}
         </div>
       </div>
       <div class="exec-body ${_openExecCards.has(ei)?'open':''}" id="exec-body-${ei}">
         <div class="exec-progress-bar"><div class="exec-progress-fill" id="pbar-${ei}" style="width:${pct}%"></div></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-          <button class="chk-btn" onclick="showChecklistItems(${plan.level})">📋 Ver itens do checklist</button>
+          ${porFamilia(plan) || checklistAusente(plan) ? '' : `<button class="chk-btn" onclick="showChecklistItems(${plan.level})">📋 Ver itens do checklist</button>`}
           ${fotoPorEstabelecimento(plan) ? '' : `<button class="chk-btn" onclick="document.getElementById('photo-input-${ei}').click()">📷 Enviar foto${photos.length?` (${photos.length})`:''}</button>
           <input type="file" id="photo-input-${ei}" accept="image/*" capture="environment" style="display:none" onchange="addEquipPhoto(${ei}, this.files[0])">`}
         </div>
@@ -1432,6 +1467,197 @@ function toggleExecBody(ei) {
   body.classList.toggle('open');
   if (body.classList.contains('open')) _openExecCards.add(ei);
   else _openExecCards.delete(ei);
+  // Os itens só entram na página com o cartão aberto (plano com centenas
+  // de equipamentos × dezenas de itens ficaria pesado).
+  const plan = plans.find(p => p.id === currentPlanId);
+  if (porFamilia(plan)) atualizarExecCard(plan, ei);
+}
+
+// ── Checklist por família: resposta por item ──────────────────────
+const _ncRascunho = new Map();   // 'plano|tag|item' → {valor, obs}
+const _chaveNC = (plan, eq, id) => [plan.id, eq.tag, id].join('|');
+function corpoChecklistHtml(plan, ei) {
+  if (!_openExecCards.has(ei)) return '';
+  const eq = plan.equipments[ei], resp = eq.respostas || {}, itens = itensDoEquipamento(plan, eq);
+  return getLevelsFor(plan.level).map(lv => {
+    const doNivel = itens.filter(i => i.nivel === lv);
+    if (!doNivel.length) return '';
+    const p = pendenciasChecklist(plan, eq, lv);
+    const comuns = doNivel.filter(i => i.tipo === 'cnc' && !i.critico && !resp[i.id] && !_ncRascunho.has(_chaveNC(plan, eq, i.id)));
+    return `<div class="chk-level-title">
+        <span style="width:16px;height:16px;border-radius:50%;background:${LEVEL_COLOR[lv]};display:inline-block"></span>
+        ${LEVEL_LABEL[lv]} · ${p.total - p.semResposta}/${p.total}${p.semFoto ? ` · ⚠️ ${p.semFoto} NC sem foto` : ''}${!p.semResposta && !p.semFoto ? ' ✅' : ''}
+      </div>
+      ${comuns.length ? `<button class="chk-btn" style="width:100%;min-height:44px;font-size:13px;margin-bottom:6px" onclick="tudoConforme(${ei},${lv})">✅ Tudo conforme (${comuns.length} ${comuns.length === 1 ? 'item comum' : 'itens comuns'})</button>
+      <div style="font-size:11px;color:var(--text-3);margin-bottom:4px">Itens críticos, valores e datas são respondidos um a um.</div>` : ''}
+      ${doNivel.map(i => itemChecklistHtml(plan, eq, ei, i, resp[i.id])).join('')}`;
+  }).join('');
+}
+function itemChecklistHtml(plan, eq, ei, i, r) {
+  const rasc = _ncRascunho.get(_chaveNC(plan, eq, i.id)), id = esc(i.id);
+  const marca = rasc ? 'NC' : r?.r;
+  const bt = (v, txt, cls) => `<button class="chk-btn ${marca === v ? cls : ''}" aria-pressed="${marca === v}" onclick="responderItem(${ei},'${id}','${v}')">${txt}</button>`;
+  const valor = rasc?.valor ?? r?.valor ?? '';
+  const limite = [i.min !== undefined ? `mín. ${i.min}` : '', i.max !== undefined ? `máx. ${i.max}` : ''].filter(Boolean).join(' · ');
+  const campo = i.tipo === 'data'
+    ? `<input type="date" aria-label="${esc(i.item)}" value="${esc(valor)}" onchange="responderValor(${ei},'${id}',this.value)">`
+    : i.tipo === 'cnc' ? '' : `<input type="text" inputmode="text" autocomplete="off" aria-label="${esc(i.item)}" id="chk-val-${ei}-${id}" value="${esc(String(valor).replace('.', ','))}" onchange="responderValor(${ei},'${id}',this.value)"><span style="font-size:12px;color:var(--text-2)">${esc(i.unidade || '')}</span>`;
+  const fotos = (plan.fotosNC || []).filter(p => p && p.tag === eq.tag && p.itemId === i.id);
+  const nc = rasc ? `<textarea aria-label="Descrição da não conformidade" maxlength="300" placeholder="Descreva a não conformidade" data-k="${esc(_chaveNC(plan, eq, i.id))}" oninput="_ncRascunho.get(this.dataset.k).obs=this.value">${esc(rasc.obs || '')}</textarea>
+      ${i.critico ? '<div style="font-size:12px;color:#9a3412;margin:4px 0">Item crítico: ao salvar, uma O.S. corretiva será aberta.</div>' : ''}
+      <div class="pfi-ops"><button class="chk-btn active-nc" onclick="salvarNC(${ei},'${id}')">Salvar não conformidade</button><button class="chk-btn" onclick="cancelarNC(${ei},'${id}')">Cancelar</button></div>`
+    : r?.r === 'NC' ? `<div style="font-size:12px;color:var(--danger);margin-top:6px;overflow-wrap:anywhere">${esc(r.obs || '')}${r.osId ? ' · 🔧 O.S. aberta' : ''}</div>
+      <div class="pfi-ops" style="margin-top:6px">
+        ${fotos.map(p => `<div style="position:relative;width:56px;height:56px"><img ${fotoAttrs(p)} alt="Foto da não conformidade" style="width:56px;height:56px;object-fit:cover;border-radius:6px;cursor:pointer" onclick="abrirLightboxDeImg(this,showPhotoZoom)"><button data-pid="${esc(p.id)}" onclick="event.stopPropagation();removeFotoNC(${ei},this.dataset.pid)" aria-label="Remover foto" style="position:absolute;top:-6px;right:-6px;width:28px;height:28px;min-width:0;border-radius:50%;background:var(--danger);color:#fff;border:none;font-size:13px;cursor:pointer">×</button><div style="font-size:9px;text-align:center;color:var(--text-3)">${photoSendLabel(p)}</div></div>`).join('')}
+        ${fotos.length < 2 ? `<button class="chk-btn" onclick="document.getElementById('nc-foto-${ei}-${id}').click()">📷 Foto da TAG${i.fotoNC && !fotos.length ? ' (obrigatória)' : ''}</button><input type="file" id="nc-foto-${ei}-${id}" accept="image/*" capture="environment" style="display:none" onchange="addFotoNC(${ei},'${id}',this.files[0])">` : ''}
+      </div>` : '';
+  return `<div class="pfi"><div class="pfi-txt">${esc(i.item)} ${i.critico ? '<span class="chk-critico">crítico</span>' : ''}${limite ? ` <span style="font-size:11px;color:var(--text-3)">(${esc(limite)})</span>` : ''}</div>
+    <div class="pfi-ops">${campo}${i.tipo === 'cnc' || i.tipo === 'valor_cnc' ? bt('C', 'Conforme', 'active-ok') : ''}${bt('NC', 'Não conforme', 'active-nc')}${bt('NA', 'N.A.', 'active-na')}</div>${nc}</div>`;
+}
+const _numeroChecklist = v => { const s = String(v ?? '').trim().replace(',', '.'); return s !== '' && Number.isFinite(Number(s)) ? Number(s) : null; };
+function _itemDoCartao(ei, id) {
+  const plan = plans.find(p => p.id === currentPlanId), eq = plan?.equipments?.[ei];
+  return { plan, eq, item: eq && itensDoEquipamento(plan, eq).find(i => i.id === id) };
+}
+// Valor digitado agora (o toque no botão pode vir antes do onchange).
+function _valorNaTela(ei, item, eq) {
+  if (item.tipo === 'data') return eq.respostas?.[item.id]?.valor;
+  return _numeroChecklist(document.getElementById(`chk-val-${ei}-${item.id}`)?.value);
+}
+function responderItem(ei, id, v) {
+  const { plan, eq, item } = _itemDoCartao(ei, id);
+  if (!item) return;
+  const valor = item.tipo === 'cnc' ? undefined : _valorNaTela(ei, item, eq);
+  // Data ilegível ou ausente na etiqueta também é não conformidade.
+  if (v !== 'NA' && item.tipo !== 'cnc' && !(item.tipo === 'data' && v === 'NC') && (valor === null || valor === undefined)) { showToast(item.tipo === 'data' ? 'Informe a data primeiro.' : 'Informe o valor primeiro.'); return; }
+  if (v === 'NC') { _ncRascunho.set(_chaveNC(plan, eq, id), { valor, obs: eq.respostas?.[id]?.obs || '' }); atualizarExecCard(plan, ei); return; }
+  _ncRascunho.delete(_chaveNC(plan, eq, id));
+  enviarRespostas(plan, ei, [{ itemId: id, r: v, ...(v === 'C' && valor !== undefined ? { valor } : {}) }]);
+}
+function responderValor(ei, id, texto) {
+  const { plan, eq, item } = _itemDoCartao(ei, id);
+  if (!item) return;
+  const valor = item.tipo === 'data' ? texto : _numeroChecklist(texto);
+  if (valor === null || valor === '') { if (String(texto).trim()) showToast('Digite um número, por exemplo -18 ou 3,5.'); return; }
+  const chave = _chaveNC(plan, eq, id), rasc = _ncRascunho.get(chave);
+  if (item.tipo === 'valor_cnc') {   // o técnico escolhe conforme ou não
+    if (rasc) rasc.valor = valor;
+    else if (eq.respostas?.[id]?.r === 'C') enviarRespostas(plan, ei, [{ itemId: id, r: 'C', valor }]);
+    return;
+  }
+  const fora = item.tipo === 'valor' && ((item.min !== undefined && valor < item.min) || (item.max !== undefined && valor > item.max));
+  if (fora) {
+    _ncRascunho.set(chave, { valor, obs: rasc?.obs || eq.respostas?.[id]?.obs || '' });
+    atualizarExecCard(plan, ei); showToast('Valor fora do limite: descreva a não conformidade.'); return;
+  }
+  if (rasc) { _ncRascunho.delete(chave); }
+  enviarRespostas(plan, ei, [{ itemId: id, r: 'C', valor }]);
+}
+function salvarNC(ei, id) {
+  const { plan, eq, item } = _itemDoCartao(ei, id);
+  const rasc = item && _ncRascunho.get(_chaveNC(plan, eq, id));
+  if (!rasc) return;
+  const obs = String(rasc.obs || '').replace(/[<>"'`]/g, '').trim();
+  if (!obs) { showToast('Descreva a não conformidade.'); return; }
+  _ncRascunho.delete(_chaveNC(plan, eq, id));
+  enviarRespostas(plan, ei, [{ itemId: id, r: 'NC', obs, ...(rasc.valor !== undefined ? { valor: rasc.valor } : {}) }]);
+}
+function cancelarNC(ei, id) {
+  const { plan, eq } = _itemDoCartao(ei, id);
+  if (!eq) return;
+  _ncRascunho.delete(_chaveNC(plan, eq, id)); atualizarExecCard(plan, ei);
+}
+function tudoConforme(ei, lv) {
+  const plan = plans.find(p => p.id === currentPlanId), eq = plan?.equipments?.[ei];
+  if (!eq) return;
+  const lista = itensDoEquipamento(plan, eq).filter(i => i.nivel === lv && i.tipo === 'cnc' && !i.critico &&
+    !eq.respostas?.[i.id] && !_ncRascunho.has(_chaveNC(plan, eq, i.id))).map(i => ({ itemId: i.id, r: 'C' }));
+  if (lista.length) enviarRespostas(plan, ei, lista);
+}
+function _aplicarRespostas(eq, lista) {
+  eq.respostas = { ...(eq.respostas || {}) };
+  lista.forEach(({ itemId, ...r }) => { eq.respostas[itemId] = { ...r, ...(eq.respostas[itemId]?.osId ? { osId: eq.respostas[itemId].osId } : {}) }; });
+}
+function _recalcularNiveis(plan, eq) {
+  eq.checks = eq.checks || {};
+  getLevelsFor(plan.level).forEach(lv => { const p = pendenciasChecklist(plan, eq, lv); eq.checks[lv] = !p.semResposta && !p.semFoto; });
+}
+async function enviarRespostas(plan, ei, lista) {
+  const eq = plan.equipments[ei];
+  _aplicarRespostas(eq, lista); _recalcularNiveis(plan, eq);
+  atualizarExecCard(plan, ei); updatePlanSummary(plan); saveLocal();
+  setSync('saving', 'Enviando respostas…');
+  try {
+    const r = await DB.setPreventivaRespostas(plan.id, { tag: eq.tag, respostas: lista });
+    setSync('saved', 'Respostas confirmadas no servidor');
+    if (r?.ordem) showToast(`🔧 O.S. corretiva ${r.ordem.numero} aberta`, 6000);
+  } catch (e) { setSync('error', e.message, openPendingSends); }
+}
+// Servidor confirmou (na hora ou depois, pela fila): vale o que ele gravou,
+// sem apagar resposta mais nova dada neste aparelho enquanto isso.
+function adotarRespostaChecklist(plan, op, response) {
+  if (!porFamilia(plan) || !/\/(respostas|foto-nc)/.test(op?.path || '') || !response) return;
+  const ei = plan.equipments.findIndex(e => e && e.tag === response.tag);
+  const eq = plan.equipments[ei];
+  if (!eq) return;
+  if (response.photo) {
+    const foto = (plan.fotosNC || []).find(p => p && p.id === response.photo.id);
+    if (foto) Object.assign(foto, response.photo, foto.dataUrl ? { dataUrl: foto.dataUrl } : {});
+  }
+  (op.body?.respostas || []).forEach(b => {
+    const l = eq.respostas?.[b.itemId], s = response.respostas?.[b.itemId];
+    if (s && !l) eq.respostas = { ...(eq.respostas || {}), [b.itemId]: s };
+    else if (l && s && (l.r === s.r || b.r === l.r) && String(l.valor ?? '') === String(b.valor ?? '')) eq.respostas[b.itemId] = s;
+  });
+  _recalcularNiveis(plan, eq); saveLocal();
+  if (currentPlanId === plan.id && !document.getElementById(`exec-card-${ei}`)?.contains(document.activeElement)) atualizarExecCard(plan, ei);
+  updatePlanSummarySeguro(plan);
+}
+function updatePlanSummarySeguro(plan) { if (currentPlanId === plan.id) updatePlanSummary(plan); }
+// Respostas ainda na fila continuam na tela depois de recarregar o plano.
+async function reaplicarPendentes(plan) {
+  try {
+    const rows = (await (await getOutbox()).list()).filter(r => r.entity === 'preventiva:' + plan.id).sort((a, b) => a.createdAt - b.createdAt);
+    rows.forEach(r => {
+      const eq = plan.equipments.find(e => e && e.tag === r.body?.tag);
+      if (!eq) return;
+      if (/\/respostas$/.test(r.path)) _aplicarRespostas(eq, r.body.respostas || []);
+      else if (/\/foto-nc$/.test(r.path) && !(plan.fotosNC || []).some(p => p && p.id === r.body.photo?.id))
+        plan.fotosNC = [...(plan.fotosNC || []), { ...r.body.photo, tag: r.body.tag, itemId: r.body.itemId }];
+      _recalcularNiveis(plan, eq);
+    });
+  } catch (e) { console.warn('Pendências não reaplicadas:', e.message); }
+}
+// Técnico sai para o campo com o checklist já no aparelho.
+async function baixarChecklistsDoTecnico() {
+  if (getCurrentUser()?.role !== 'tecnico') return;
+  const faltam = plans.filter(p => p && p.porItem && !porFamilia(p) && !p.finalizedAt).slice(0, 20);
+  for (const p of faltam) {
+    try { await hydratePlanDetail(p.id); } catch (e) { return; }
+  }
+}
+function addFotoNC(ei, itemId, file) {
+  if (!file) return;
+  const { plan, eq } = _itemDoCartao(ei, itemId);
+  if (!eq) return;
+  prepararFoto(file, async photo => {
+    plan.fotosNC = [...(plan.fotosNC || []), { ...photo, tag: eq.tag, itemId }];
+    _recalcularNiveis(plan, eq);
+    atualizarExecCard(plan, ei); updatePlanSummarySeguro(plan); saveLocal();
+    setSync('saving', 'Enviando foto…');
+    try { await DB.addPreventivaFotoNC(plan.id, eq.tag, itemId, photo); setSync('saved', 'Foto enviada'); }
+    catch (e) { setSync('error', 'Foto pendente: ' + (e.message || 'falha'), openPendingSends); }
+  });
+}
+async function removeFotoNC(ei, photoId) {
+  const plan = plans.find(p => p.id === currentPlanId), eq = plan?.equipments?.[ei];
+  if (!eq) return;
+  plan.fotosNC = (plan.fotosNC || []).filter(p => p && p.id !== photoId);
+  _recalcularNiveis(plan, eq);
+  atualizarExecCard(plan, ei); updatePlanSummarySeguro(plan); saveLocal();
+  setSync('saving', 'Removendo foto…');
+  try { await DB.delPreventivaFotoNC(plan.id, photoId); setSync('saved', 'Foto removida'); }
+  catch (e) { setSync('error', 'Não removeu no servidor: ' + (e.message || 'falha'), openPendingSends); }
 }
 
 async function setLevelCheck(ei, level, value) {
@@ -1993,7 +2219,7 @@ async function generatePlanPDF(plan, sharedDoc, sharedSessao, stats) {
   // reduz com retry, progresso e cancelamento) em vez de fotoParaDataUrlPdf+
   // photoFit. `sharedSessao` (lote de printFilteredVolume) cobre o
   // relatório inteiro; sem ele, este plano abre/fecha a própria sessão.
-  const totalFotosPlano = plan.equipments.reduce((a,eq)=>a+(eq.photos?eq.photos.length:0),0) + (plan.fotosUnidade||[]).length;
+  const totalFotosPlano = plan.equipments.reduce((a,eq)=>a+(eq.photos?eq.photos.length:0),0) + (plan.fotosUnidade||[]).length + (plan.fotosNC||[]).length;
   const sessao = sharedSessao || iniciarSessaoPdf({ rotulo: 'preventiva', totalFotos: totalFotosPlano });
   if (!sessao) return;
   if (!sharedSessao) { await sessao.abrir(); sessao.etapaPrecalculo(1); }
@@ -2075,9 +2301,9 @@ async function generatePlanPDF(plan, sharedDoc, sharedSessao, stats) {
     doc.text(`${eq.estabelecimento} · ${eq.recinto}`, M+CW/2, y+20);
     y+=32;
 
-    const levelGroups = [{lv:1, items:itensChecklist(plan, 1)}];
-    if(plan.level>=2) levelGroups.push({lv:2, items:itensChecklist(plan, 2)});
-    if(plan.level>=3) levelGroups.push({lv:3, items:itensChecklist(plan, 3)});
+    const levelGroups = [{lv:1, items:linhasChecklistPdf(plan,eq,1)||itensChecklist(plan, 1)}];
+    if(plan.level>=2) levelGroups.push({lv:2, items:linhasChecklistPdf(plan,eq,2)||itensChecklist(plan, 2)});
+    if(plan.level>=3) levelGroups.push({lv:3, items:linhasChecklistPdf(plan,eq,3)||itensChecklist(plan, 3)});
 
     levelGroups.forEach(({lv, items:lvItems}) => {
       if(y>250){doc.addPage();y=M;header(`TAG ${eq.tag} (cont.)`);}
@@ -2121,6 +2347,7 @@ async function generatePlanPDF(plan, sharedDoc, sharedSessao, stats) {
 
     // Fotos anexadas do equipamento (assinaturas: autor, perfil, data/hora, HMAC + keyId)
     if (eq.photos && eq.photos.length) await gradeFotos(eq.photos, 'Fotos', `TAG ${eq.tag} (cont.)`);
+    for (const g of gruposFotosNC(plan, eq)) await gradeFotos(g.fotos, `NC: ${g.item.item.slice(0, 75)}`, `TAG ${eq.tag} (cont.)`);
   }
   } finally {
     if (!sharedSessao) { sessao.etapaMontagem(1); sessao.etapaSaida(1); await sessao.finalizar(); }
@@ -2151,7 +2378,7 @@ async function printFilteredPDF() {
   const selected = getFiltered();
   if (!selected.length) { showToast('Nenhum plano para o relatório'); return; }
   if (selected.length > 10 && !confirm(`Serão gerados ${Math.ceil(selected.length/10)} volumes, com até 10 planos cada, para limitar o uso de memória. Continuar?`)) return;
-  const totalFotosRelatorio = selected.reduce((a,p)=>a+(p.equipments||[]).reduce((b,eq)=>b+(eq.photos?eq.photos.length:0),0)+(p.fotosUnidade||[]).length,0);
+  const totalFotosRelatorio = selected.reduce((a,p)=>a+(p.equipments||[]).reduce((b,eq)=>b+(eq.photos?eq.photos.length:0),0)+(p.fotosUnidade||[]).length+(p.fotosNC||[]).length,0);
   const sessao = iniciarSessaoPdf({ rotulo: 'relatório de preventivas', totalFotos: totalFotosRelatorio });
   if (!sessao) return;
   await sessao.abrir();

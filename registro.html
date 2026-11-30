@@ -2534,7 +2534,7 @@ function renderOSList() {
          <div class="lcard-grid sem-thumb">
           <div class="card-head">
             <div class="card-title-l">${esc(o.numero)}</div>
-            <div class="card-sub">Chamado: ${esc(o.chamadoId)}</div>
+            <div class="card-sub">${o.origem==='preventiva' ? 'Origem: não conformidade na preventiva' : 'Chamado: '+esc(o.chamadoId)}</div>
           </div>
           <div class="card-meta cluster"><span style="padding:3px 10px;border-radius:99px;font-size:11px;font-weight:700;${statusStyle}">${{aberta:'Aberta',em_execucao:'Em execução',concluida:'Concluída',cancelada:'Cancelada'}[o.status]||esc(o.status)}</span></div>
           <div class="card-chips" style="font-size:12px">
@@ -2774,7 +2774,7 @@ function iniciarRegistroOS(osId) {
     banner = document.createElement('div');
     banner.id = 'os-link-banner';
     banner.style.cssText = 'background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:10px 14px;margin:0 12px 14px;font-size:13px;color:#1e40af;display:flex;align-items:center;gap:8px';
-    banner.innerHTML = `📋 <strong>O.S. ${os.numero}</strong> · TAG ${os.tag||os.equip||'—'} · Chamado ${os.chamadoId}
+    banner.innerHTML = `📋 <strong>O.S. ${os.numero}</strong> · TAG ${os.tag||os.equip||'—'} · ${os.origem==='preventiva' ? 'Não conformidade na preventiva' : 'Chamado '+esc(os.chamadoId)}
       <button onclick="document.getElementById('os-link-banner').remove();document.getElementById('os-checklist-box')?.remove();document.getElementById('queixa-balao')?.remove();document.getElementById('field-queixa-avaliacao').style.display='none';window._currentOSId=null;showToast('Vínculo com O.S. removido')"
         style="margin-left:auto;background:none;border:none;color:#1e40af;cursor:pointer;font-size:16px">✕</button>`;
     const form = document.getElementById('screen-new');

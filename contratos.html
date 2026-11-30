@@ -178,12 +178,13 @@ body{padding-bottom:80px;background:var(--bg);color:var(--text);}
         </div>
         <div class="field" style="grid-column:1/-1">
           <label for="f-checklist-padrao">Checklist da preventiva</label>
-          <select id="f-checklist-padrao">
+          <select id="f-checklist-padrao" onchange="renderChecklistFamilia()">
             <option value="split">Ar-condicionado split (padrão)</option>
             <option value="generico">Inspeção geral (qualquer equipamento)</option>
             <option value="familia">Por família de equipamento</option>
           </select>
-          <div style="font-size:12px;color:var(--text-3);margin-top:4px">Vale para os planos criados daqui em diante; cada plano guarda a lista com que foi criado. "Por família" usa a inspeção geral enquanto a família não tiver checklist próprio.</div>
+          <div style="font-size:12px;color:var(--text-3);margin-top:4px">Vale para os planos criados daqui em diante; cada plano guarda a lista com que foi criado. "Por família": o sistema escolhe a lista pelo tipo do equipamento, e o técnico responde item a item.</div>
+          <div id="checklist-familia-box" style="display:none;margin-top:10px;border:1px solid var(--border);border-radius:10px;padding:12px"></div>
         </div>
         <div class="field" style="grid-column:1/-1">
           <label for="f-foto-preventiva">Fotos da preventiva</label>
@@ -976,7 +977,7 @@ function handleServicoFile(e) {
 function openNewContract() {
   const u = getCurrentUser();
   if (!u || !['admin','admin_cliente','diretor','supervisor'].includes(u.role)) { showToast('Apenas admin, diretor ou supervisor pode criar contratos'); return; }
-  editId = null; pendingEquip = []; pendingDocs = []; pendingServicos = []; pendingParametrosCusto = [];
+  editId = null; pendingChecklist = undefined; _checklistSalvo = null; pendingEquip = []; pendingDocs = []; pendingServicos = []; pendingParametrosCusto = [];
   document.getElementById('form-title').textContent = 'Novo contrato';
   ['numero','razao','cnpj','tel','end','resp','email','inicio','fim','art','obs','resp-tec','crea']
     .forEach(f => { const el=document.getElementById('f-'+f); if(el) el.value=''; });
@@ -984,6 +985,7 @@ function openNewContract() {
   document.getElementById('f-whatsapp-confirmacao').value = '';
   document.getElementById('f-checklist-padrao').value = 'split';
   document.getElementById('f-foto-preventiva').value = 'equipamento';
+  renderChecklistFamilia();
   _modeloCorretivaCarregado = null;
   document.getElementById('f-modelo-corretiva').value = 'lista';
   document.getElementById('f-motivo-modelo-corretiva').value = '';
@@ -1024,6 +1026,9 @@ async function openEdit(id) {
   document.getElementById('f-whatsapp-confirmacao').value = c.whatsappConfirmacao || '';
   document.getElementById('f-checklist-padrao').value = c.checklistPadrao || 'split';
   document.getElementById('f-foto-preventiva').value = c.fotoPreventiva || 'equipamento';
+  pendingChecklist = undefined;
+  _checklistSalvo = Array.isArray(c.checklistItens) ? { itens: c.checklistItens, versao: c.checklistVersao || 1 } : null;
+  renderChecklistFamilia();
   _modeloCorretivaCarregado = c.modeloCorretiva || 'lista';
   document.getElementById('f-modelo-corretiva').value = _modeloCorretivaCarregado;
   document.getElementById('f-motivo-modelo-corretiva').value = '';
@@ -1078,6 +1083,7 @@ async function saveContract(btn) {
     whatsappConfirmacao: document.getElementById('f-whatsapp-confirmacao').value.trim(),
     checklistPadrao: document.getElementById('f-checklist-padrao').value,
     fotoPreventiva: document.getElementById('f-foto-preventiva').value,
+    ...(pendingChecklist !== undefined ? { checklistItens: pendingChecklist } : {}),
     modeloCorretiva: document.getElementById('f-modelo-corretiva').value,
     ...(_mudouModeloCorretiva() ? { motivoModeloCorretiva: motivoModelo } : {}),
     // Só manda o campo quando é admin que está salvando — pra quem mais
@@ -1105,6 +1111,9 @@ async function saveContract(btn) {
   // fallback local (hash:null) sem avisar.
   try {
     const resp = await DB.saveContrato(c);
+    // Lista e versão do checklist são normalizadas no servidor: força reler
+    // o detalhe na próxima edição.
+    if (c.checklistPadrao === 'familia') { c.equipamentosCount = c.equipamentos.length; pendingChecklist = undefined; save(); }
     if (Array.isArray(resp?._signatures)) {
       c._signatures = resp._signatures;
       const _idx = contracts.findIndex(x=>x.id===c.id);
@@ -1125,6 +1134,157 @@ async function saveContract(btn) {
 
   showScreen('list');
   renderList();
+}
+
+// ── Checklist por família: lista do contrato e cobertura ───────────
+let pendingChecklist;            // undefined = não mexeu; null = biblioteca padrão; [] = lista importada
+let _checklistSalvo = null;      // {itens, versao} já gravados no contrato
+let _checklistPadrao = null;     // biblioteca do servidor (carregada uma vez)
+async function _bibliotecaChecklist() {
+  if (!_checklistPadrao) _checklistPadrao = (await DB.getChecklistPadrao()).itens;
+  return _checklistPadrao;
+}
+function _checklistAtual() {
+  if (Array.isArray(pendingChecklist)) return { itens: pendingChecklist, rotulo: `Lista importada (${pendingChecklist.length} itens), será gravada ao salvar o contrato` };
+  if (pendingChecklist === undefined && _checklistSalvo) return { itens: _checklistSalvo.itens, rotulo: `Lista própria do contrato, versão ${_checklistSalvo.versao} (${_checklistSalvo.itens.length} itens)` };
+  return { itens: _checklistPadrao, rotulo: `Biblioteca padrão Linha Branca${_checklistPadrao ? ` (${_checklistPadrao.length} itens)` : ''}` };
+}
+// Equipamentos agrupados como o servidor decide: tipo + indicação de gás.
+function gruposCobertura(equips) {
+  const g = new Map();
+  (equips || []).forEach(e => {
+    const tipo = String(e.tipo || '').trim() || '(sem tipo)', gas = String(e.gas || '').trim().toUpperCase();
+    const chave = _normImport(tipo) + '|' + gas;
+    if (!g.has(chave)) g.set(chave, { chave, tipo, gas, equips: [] });
+    g.get(chave).equips.push(e);
+  });
+  return [...g.values()].map(x => {
+    const fams = [...new Set(x.equips.map(familiaChecklist))];
+    const manual = x.equips.some(e => familiaInformadaChecklist(e.familiaChecklist));
+    return { ...x, fams, manual, soGeral: !manual && fams.includes('geral') };
+  }).sort((a, b) => b.soGeral - a.soGeral || b.equips.length - a.equips.length);
+}
+function renderChecklistFamilia() {
+  const box = document.getElementById('checklist-familia-box');
+  if (!box) return;
+  const ligado = document.getElementById('f-checklist-padrao').value === 'familia';
+  box.style.display = ligado ? '' : 'none';
+  if (!ligado) { box.innerHTML = ''; return; }
+  if (!_checklistPadrao) _bibliotecaChecklist().then(() => renderChecklistFamilia()).catch(() => {});
+  const { itens, rotulo } = _checklistAtual();
+  const grupos = gruposCobertura(pendingEquip);
+  const soGeral = grupos.filter(g => g.soGeral), nGeral = soGeral.reduce((s, g) => s + g.equips.length, 0);
+  const temItens = f => !itens || itens.some(i => i.familia === f);
+  const botao = 'min-height:40px;padding:8px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface);font-size:13px;cursor:pointer';
+  box.innerHTML = `
+    <div style="font-size:13px;font-weight:600">📋 ${esc(rotulo)}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">
+      <button type="button" style="${botao}" onclick="baixarModeloChecklist()">⬇️ Baixar planilha</button>
+      <button type="button" style="${botao}" onclick="document.getElementById('checklist-file').click()">📥 Importar planilha</button>
+      <input type="file" id="checklist-file" accept=".xlsx,.xls,.csv" style="display:none" onchange="importarChecklist(this)">
+      ${Array.isArray(pendingChecklist) || (pendingChecklist === undefined && _checklistSalvo) ? `<button type="button" style="${botao}" onclick="usarBibliotecaPadrao()">↩️ Usar a biblioteca padrão</button>` : ''}
+    </div>
+    <div id="checklist-import-msg" aria-live="polite"></div>
+    <div style="font-size:12px;color:var(--text-3);margin-bottom:8px">Todo equipamento recebe a lista Geral mais a da família. Vale para os planos criados depois de salvar; planos existentes não mudam.</div>
+    ${!grupos.length ? '<div style="font-size:12px;color:var(--text-2)">Importe os equipamentos para conferir qual lista cada um recebe.</div>' : `
+    ${nGeral ? `<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;font-size:12px;color:#92400e;margin-bottom:8px">⚠️ ${nGeral} equipamento(s) recebem só a lista Geral (cocção sem indicação de gás ou elétrico, ou tipo sem família). Os itens específicos, como os de gás, não entram. Escolha a lista abaixo se quiser incluí-los.</div>` : ''}
+    <div style="display:flex;flex-direction:column;gap:6px">${grupos.map(g => `
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:6px">
+        <div style="flex:1 1 160px;min-width:0;font-size:13px;overflow-wrap:anywhere">${g.soGeral ? '⚠️ ' : ''}${esc(g.tipo)}${g.gas ? ` · ${esc(g.gas)}` : ''} <span style="color:var(--text-3)">(${g.equips.length})</span></div>
+        <select data-chave="${esc(g.chave)}" aria-label="Checklist de ${esc(g.tipo)}" onchange="definirFamiliaChecklist(this.dataset.chave,this.value)" style="flex:0 1 230px;min-height:40px;font-size:13px">
+          <option value="">Automático${g.manual ? '' : `: ${esc(g.fams.map(f => NOMES_CHECKLIST[f]).join(' / '))}`}</option>
+          ${Object.entries(NOMES_CHECKLIST).map(([f, nome]) => `<option value="${f}" ${g.manual && g.fams.length === 1 && g.fams[0] === f ? 'selected' : ''}>${esc(nome)}${temItens(f) ? '' : ' (sem itens na lista)'}</option>`).join('')}
+          ${g.manual && g.fams.length > 1 ? '<option value="" selected disabled>Listas diferentes</option>' : ''}
+        </select>
+      </div>`).join('')}</div>`}`;
+}
+function definirFamiliaChecklist(chave, familia) {
+  const g = gruposCobertura(pendingEquip).find(x => x.chave === chave);
+  if (!g) return;
+  g.equips.forEach(e => { if (familia) e.familiaChecklist = familia; else delete e.familiaChecklist; });
+  renderChecklistFamilia();
+}
+function usarBibliotecaPadrao() { pendingChecklist = _checklistSalvo ? null : undefined; renderChecklistFamilia(); }
+
+const _TIPO_RESPOSTA_TXT = { cnc: 'Conforme / Não conforme / N.A.', valor: 'Valor', valor_cnc: 'Valor + C/NC', data: 'Data' };
+const _COLUNAS_CHECKLIST = ['Família', 'Nível', 'Item de verificação', 'Resposta', 'Unidade', 'Mínimo', 'Máximo', 'Foto se NC', 'Crítico', 'Somente para', 'Exceto para'];
+async function baixarModeloChecklist() {
+  try {
+    await _bibliotecaChecklist();
+    const { itens } = _checklistAtual();
+    const linhas = itens.map(i => [NOMES_CHECKLIST[i.familia] || i.familia, 'N' + i.nivel, i.item, _TIPO_RESPOSTA_TXT[i.tipo], i.unidade || '',
+      i.min ?? '', i.max ?? '', i.fotoNC === false ? 'Não' : 'Sim', i.critico ? 'Sim' : 'Não', [].concat(i.aplica || []).join(', '), [].concat(i.exceto || []).join(', ')]);
+    const ws = XLSX.utils.aoa_to_sheet([_COLUNAS_CHECKLIST, ...linhas]);
+    ws['!cols'] = [22, 7, 70, 30, 9, 9, 9, 11, 9, 34, 34].map(wch => ({ wch }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Checklist');
+    XLSX.writeFile(wb, 'checklist-preventiva.xlsx');
+  } catch (e) { showToast('Não foi possível baixar: ' + e.message); }
+}
+// Planilha → itens. Aceita uma aba com a coluna Família ou uma aba por
+// família. Com qualquer erro, nada é aplicado. O servidor valida de novo.
+function lerPlanilhaChecklist(abas) {
+  const itens = [], erros = [];
+  const norm = s => _normImport(s).replace(/[^A-Z0-9#]+/g, ' ').trim();
+  const nomes = { familia: ['FAMILIA'], nivel: ['NIVEL'], item: ['ITEM DE VERIFICACAO', 'ITEM', 'VERIFICACAO'], resposta: ['RESPOSTA', 'TIPO DE RESPOSTA'],
+    unidade: ['UNIDADE'], min: ['MINIMO', 'MIN'], max: ['MAXIMO', 'MAX'], foto: ['FOTO SE NC', 'FOTO SE NAO CONFORME', 'FOTO'], critico: ['CRITICO'],
+    aplica: ['SOMENTE PARA'], exceto: ['EXCETO PARA'] };
+  const sim = v => /^(S|SIM|X|TRUE|VERDADEIRO|1)$/.test(_normImport(v));
+  const numero = v => String(v ?? '').trim().replace(',', '.');
+  const vistos = new Set();
+  abas.forEach(({ nome, linhas }) => {
+    const cab = linhas.findIndex(l => { const c = l.map(norm); return c.some(x => nomes.nivel.includes(x)) && c.some(x => nomes.item.includes(x)); });
+    if (cab < 0) return;
+    const col = {};
+    linhas[cab].map(norm).forEach((x, i) => Object.entries(nomes).forEach(([k, l]) => { if (l.includes(x) && col[k] === undefined) col[k] = i; }));
+    linhas.slice(cab + 1).forEach((l, n) => {
+      const cel = k => col[k] === undefined ? '' : String(l[col[k]] ?? '').trim();
+      const item = cel('item');
+      if (!item && !cel('nivel')) return;                       // linha vazia ou título
+      const onde = `${nome}, linha ${cab + n + 2}`, falha = m => erros.push(`${onde}: ${m}`);
+      const familia = familiaInformadaChecklist((col.familia === undefined ? nome : cel('familia')).replace(/\(.*\)/, ''));
+      const nivel = Number(cel('nivel').replace(/\D/g, ''));
+      if (!familia) return falha(`família "${col.familia === undefined ? nome : cel('familia')}" não reconhecida`);
+      if (![1, 2, 3].includes(nivel)) return falha('nível deve ser N1, N2 ou N3');
+      if (!item) return falha('sem o texto do item');
+      const resp = _normImport(cel('resposta'));
+      const tipo = !resp || /^CONFORME/.test(resp) || resp === 'C/NC' ? 'cnc' : /^VALOR.*(C ?\/ ?NC|CONFORME)/.test(resp) ? 'valor_cnc' : /^VALOR|^NUMERO/.test(resp) ? 'valor' : /^DATA/.test(resp) ? 'data' : null;
+      if (!tipo) return falha(`resposta "${cel('resposta')}" não reconhecida`);
+      const min = numero(cel('min')), max = numero(cel('max'));
+      if ((min && !Number.isFinite(Number(min))) || (max && !Number.isFinite(Number(max)))) return falha('mínimo ou máximo não é número');
+      if ((min || max) && tipo !== 'valor') return falha('limites só valem para resposta Valor');
+      if (min && max && Number(min) > Number(max)) return falha('mínimo maior que o máximo');
+      const chave = [familia, nivel, _normImport(item)].join('|');
+      if (vistos.has(chave)) return falha('item repetido na mesma família e nível');
+      vistos.add(chave);
+      const palavras = k => cel(k).split(/[,;]/).map(_normImport).filter(Boolean);
+      const unidade = cel('unidade') || (cel('resposta').match(/\(([^)]{1,12})\)/) || [])[1] || '';
+      itens.push({ familia, nivel, item, tipo, fotoNC: col.foto === undefined ? true : sim(cel('foto')), critico: sim(cel('critico')),
+        ...(unidade ? { unidade } : {}), ...(min ? { min: Number(min) } : {}), ...(max ? { max: Number(max) } : {}),
+        ...(palavras('aplica').length ? { aplica: palavras('aplica') } : {}), ...(palavras('exceto').length ? { exceto: palavras('exceto') } : {}) });
+    });
+  });
+  if (!itens.length && !erros.length) erros.push('Nenhuma aba com as colunas Nível e Item de verificação.');
+  else if (!erros.length && !itens.some(i => i.familia === 'geral' && i.nivel === 1 && !i.aplica && !i.exceto)) erros.push('Falta pelo menos um item N1 na família Geral, válido para todos os tipos.');
+  if (itens.length > 400) erros.push('Mais de 400 itens.');
+  return { itens, erros };
+}
+function importarChecklist(input) {
+  const file = input.files[0]; input.value = '';
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try {
+      const wb = XLSX.read(new Uint8Array(ev.target.result), { type: 'array' });
+      const r = lerPlanilhaChecklist(wb.SheetNames.map(nome => ({ nome, linhas: XLSX.utils.sheet_to_json(wb.Sheets[nome], { header: 1, defval: '', blankrows: true }) })));
+      if (!r.erros.length) { pendingChecklist = r.itens; renderChecklistFamilia(); }
+      const porFam = Object.entries(NOMES_CHECKLIST).map(([f, n]) => [n, r.itens.filter(i => i.familia === f).length]).filter(x => x[1]);
+      document.getElementById('checklist-import-msg').innerHTML = r.erros.length
+        ? `<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:8px 10px;font-size:12px;color:var(--danger);margin-bottom:8px">Nada foi importado. Corrija na planilha:<br>${r.erros.slice(0, 15).map(esc).join('<br>')}${r.erros.length > 15 ? `<br>e mais ${r.erros.length - 15}` : ''}</div>`
+        : `<div style="background:var(--success-bg);border:1px solid #bbf7d0;border-radius:8px;padding:8px 10px;font-size:12px;color:var(--success);margin-bottom:8px">✅ ${r.itens.length} itens, ${r.itens.filter(i => i.critico).length} críticos: ${porFam.map(([n, q]) => `${esc(n)} ${q}`).join(' · ')}. Salve o contrato para gravar.</div>`;
+    } catch (e) { showToast('Não foi possível ler a planilha: ' + e.message); }
+  };
+  reader.readAsArrayBuffer(file);
 }
 
 // ── Importação de equipamentos: apelidos de cabeçalho ──────────────
@@ -1154,6 +1314,7 @@ const _ALIASES_IMPORT_EQUIP = {
   marca: ['marca', 'fabricante'],
   tensao: ['tensao', 'voltagem', 'tensao v'],
   gas: ['gas', 'tipo de gas'],
+  familiaChecklist: ['familia', 'familia do checklist', 'checklist', 'familia checklist'],
   gasRefrigerante: ['gas refrigerante', 'fluido refrigerante', 'refrigerante'],
   origemCadastro: ['origem', 'origem cadastro', 'ant nov', 'ant ou nov'],
 };
@@ -1354,6 +1515,7 @@ function aplicarImportEquip(csvData, analise) {
     });
 
     pendingEquip = result;
+    renderChecklistFamilia();
 
     const ativos  = result.filter(r=>equipamentoOperante(r)).length;
     const inativos= result.filter(r=>!equipamentoOperante(r)).length;

@@ -1302,6 +1302,11 @@ const DB = {
   delPreventivaFotoUnidade: (id, photoId) => reliableWrite('DELETE',`/preventiva/${id}/foto-unidade/${encodeURIComponent(photoId)}`,null,'preventiva:'+id),
   // Inclui no plano os equipamentos novos do cadastro (contrato com franquia).
   // Direto, sem fila: só faz sentido com o servidor respondendo.
+  // Checklist por família: respostas por item e foto da não conformidade.
+  setPreventivaRespostas: (id, body) => reliableWrite('POST',`/preventiva/${encodeURIComponent(id)}/respostas`,body,'preventiva:'+id),
+  addPreventivaFotoNC: async (id,tag,itemId,photo) => {const r=await reliableWrite('POST',`/preventiva/${id}/foto-nc`,{tag,itemId,photo},'preventiva:'+id);if(r?.photo)r.photo=restoreLocalBytes(r.photo,photo);return r;},
+  delPreventivaFotoNC: (id, photoId) => reliableWrite('DELETE',`/preventiva/${id}/foto-nc/${encodeURIComponent(photoId)}`,null,'preventiva:'+id),
+  getChecklistPadrao: () => API.get('/checklists/padrao'),
   sincronizarPreventiva: id => API.post(`/preventiva/${id}/sincronizar-equipamentos`, {}),
 
   // ── QAI (Qualidade do Ar Interior) ────────────────────────────────
@@ -1462,6 +1467,71 @@ function familiaDoTipo(tipo) {
 }
 // </familias>
 window.familiaDoTipo = familiaDoTipo;
+// ── Checklist por família (cópia de smm-backend src/checklists.js) ──
+// Só para exibir: o servidor escolhe a lista, valida as respostas e conclui
+// os níveis. test/_scratch-checklists.js (backend) compara as duas cópias.
+// <checklist-familia>
+const NOMES_CHECKLIST = { geral: 'Geral', refrigeracao: 'Refrigeração', agua: 'Água', coccao_gas: 'Cocção a gás',
+  coccao_eletrica: 'Cocção elétrica', processamento_alimentos: 'Processamento de alimentos',
+  lavanderia: 'Lavanderia', limpeza: 'Limpeza', pesagem: 'Pesagem', jardinagem: 'Jardinagem' };
+const _tipoChecklist = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+const _COCCAO_SO_ELETRICA = /MICRO ?-?ONDAS|SANDUICHEIRA|CAFETEIRA|AIR ?FRYER|TORRADEIRA|CHALEIRA/;
+function familiaInformadaChecklist(v) {
+  const t = _tipoChecklist(v).replace(/[^A-Z]+/g, ' ').trim();
+  if (!t) return '';
+  return Object.keys(NOMES_CHECKLIST).find(f => t === f.toUpperCase().replace(/_/g, ' ') || t === _tipoChecklist(NOMES_CHECKLIST[f])) || '';
+}
+function familiaChecklist(eq) {
+  const manual = familiaInformadaChecklist(eq?.familiaChecklist);
+  if (manual) return manual;
+  const t = _tipoChecklist(eq?.tipo);
+  const familia = familiaDoTipo(t);
+  if (['coccao_gas', 'coccao_eletrica'].includes(familia) || /COOKTOP|BANHO ?-?MARIA/.test(t)) {
+    const gas = /^(GLP|GN)$/.test(_tipoChecklist(eq?.gas)) || /\bGAS\b|\bGLP\b/.test(t);
+    const eletrico = /ELETRIC|INDUCAO/.test(t) || _COCCAO_SO_ELETRICA.test(t);
+    if (gas !== eletrico) return gas ? 'coccao_gas' : 'coccao_eletrica';
+    return 'geral';
+  }
+  return NOMES_CHECKLIST[familia] ? familia : 'geral';
+}
+function itensDoEquipamento(plan, eq) {
+  const modelo = plan?.checklist?.modelo;
+  if (!Array.isArray(modelo)) return [];
+  const tipo = _tipoChecklist(eq?.tipo);
+  const casa = l => l.some(p => tipo.includes(p));
+  return modelo.filter(i => i.nivel <= (Number(plan.level) || 1) &&
+    (i.familia === 'geral' || i.familia === eq?.checklistFamilia) &&
+    (!i.aplica || casa(i.aplica)) && (!i.exceto || !casa(i.exceto)));
+}
+function pendenciasChecklist(plan, eq, nivel) {
+  const itens = itensDoEquipamento(plan, eq).filter(i => i.nivel === nivel);
+  const resp = eq.respostas || {};
+  return {
+    total: itens.length,
+    semResposta: itens.filter(i => !resp[i.id]).length,
+    semFoto: itens.filter(i => i.fotoNC && resp[i.id]?.r === 'NC' &&
+      !(plan.fotosNC || []).some(p => p && p.tag === eq.tag && p.itemId === i.id)).length,
+  };
+}
+// </checklist-familia>
+function textoRespostaChecklist(item, r) {
+  if (!r) return 'sem resposta';
+  const valor = r.valor === undefined ? '' : item.tipo === 'data' ? String(r.valor).split('-').reverse().join('/')
+    : String(r.valor).replace('.', ',') + (item.unidade ? ' ' + item.unidade : '');
+  const estado = r.r === 'NA' ? 'N.A.' : r.r === 'NC' ? 'NÃO CONFORME' : valor ? '' : 'Conforme';
+  return [valor, estado, r.obs].filter(Boolean).join(' · ');
+}
+// Linhas do PDF de um nível; null = plano sem checklist por família.
+function linhasChecklistPdf(plan, eq, nivel) {
+  if (!Array.isArray(plan?.checklist?.modelo)) return null;
+  return itensDoEquipamento(plan, eq).filter(i => i.nivel === nivel)
+    .map(i => `${i.critico ? '[crítico] ' : ''}${i.item}: ${textoRespostaChecklist(i, eq.respostas?.[i.id])}`);
+}
+// Fotos de NC do equipamento, agrupadas pelo item.
+function gruposFotosNC(plan, eq) {
+  return (plan?.checklist?.modelo || []).map(i => ({ item: i,
+    fotos: (plan.fotosNC || []).filter(p => p && p.tag === eq.tag && p.itemId === i.id) })).filter(g => g.fotos.length);
+}
 // ── Custo de serviço do contrato ──────────────────────────────────
 // Espelho de custoUnitario em smm-backend-main/src/custo.js — mesma
 // fórmula, só pra mostrar a conta na tela sem ir ao servidor. O servidor
