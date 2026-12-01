@@ -1488,9 +1488,11 @@ function familiaChecklist(eq) {
   const familia = familiaDoTipo(t);
   if (['coccao_gas', 'coccao_eletrica'].includes(familia) || /COOKTOP|BANHO ?-?MARIA/.test(t)) {
     const gas = /^(GLP|GN)$/.test(_tipoChecklist(eq?.gas)) || /\bGAS\b|\bGLP\b/.test(t);
-    const eletrico = /ELETRIC|INDUCAO/.test(t) || _COCCAO_SO_ELETRICA.test(t);
-    if (gas !== eletrico) return gas ? 'coccao_gas' : 'coccao_eletrica';
-    return 'geral';
+    const eletrico = /ELETRIC|INDUCAO/.test(t.replace(/ACENDIMENTO \w*ELETRIC\w*/g, '')) || _COCCAO_SO_ELETRICA.test(t);
+    // Indicação de gás vence; fogão é a gás, salvo se nomeado elétrico.
+    if (gas) return 'coccao_gas';
+    if (eletrico) return 'coccao_eletrica';
+    return /FOGAO/.test(t) ? 'coccao_gas' : 'geral';
   }
   return NOMES_CHECKLIST[familia] ? familia : 'geral';
 }

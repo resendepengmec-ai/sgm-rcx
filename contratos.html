@@ -1187,7 +1187,7 @@ function renderChecklistFamilia() {
     <div id="checklist-import-msg" aria-live="polite"></div>
     <div style="font-size:12px;color:var(--text-3);margin-bottom:8px">Todo equipamento recebe a lista Geral mais a da família. Vale para os planos criados depois de salvar; planos existentes não mudam.</div>
     ${!grupos.length ? '<div style="font-size:12px;color:var(--text-2)">Importe os equipamentos para conferir qual lista cada um recebe.</div>' : `
-    ${nGeral ? `<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;font-size:12px;color:#92400e;margin-bottom:8px">⚠️ ${nGeral} equipamento(s) recebem só a lista Geral (cocção sem indicação de gás ou elétrico, ou tipo sem família). Os itens específicos, como os de gás, não entram. Escolha a lista abaixo se quiser incluí-los.</div>` : ''}
+    ${nGeral ? `<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;font-size:12px;color:#92400e;margin-bottom:8px">⚠️ ${nGeral} equipamento(s) recebem só a lista Geral (forno ou outra cocção sem indicação de gás ou elétrico, ou tipo sem família). Os itens específicos, como os de gás, não entram. Escolha a lista abaixo se quiser incluí-los.</div>` : ''}
     <div style="display:flex;flex-direction:column;gap:6px">${grupos.map(g => `
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:6px">
         <div style="flex:1 1 160px;min-width:0;font-size:13px;overflow-wrap:anywhere">${g.soGeral ? '⚠️ ' : ''}${esc(g.tipo)}${g.gas ? ` · ${esc(g.gas)}` : ''} <span style="color:var(--text-3)">(${g.equips.length})</span></div>
