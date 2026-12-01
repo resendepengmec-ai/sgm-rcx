@@ -7,7 +7,11 @@
 // escrita precisa ser tolerante a cache corrompido ou quota cheia. Em especial
 // não guardamos fotos/documentos base64 no localStorage: no Safari/iOS isso
 // esgota a quota e pode interromper o render da resposta recém-chegada do API.
+// Sem espaço no navegador: a cópia fica na memória desta página, para a tela
+// continuar com os dados que acabaram de chegar do servidor.
+const _cacheMemoria = new Map();
 function safeLocalStorageGet(key, fallback = null) {
+  if (_cacheMemoria.has(key)) return _cacheMemoria.get(key);
   try {
     const value = localStorage.getItem(key);
     return value === null ? fallback : value;
@@ -46,8 +50,9 @@ function _cacheSemBinarios(value, seen = new WeakSet()) {
 }
 
 function safeLocalStorageSet(key, value) {
-  try { localStorage.setItem(key, String(value)); return true; }
+  try { localStorage.setItem(key, String(value)); _cacheMemoria.delete(key); return true; }
   catch (_) {
+    _cacheMemoria.set(key, String(value));
     // Remove somente a entrada que falhou; nunca deixe uma exceção de cache
     // impedir a atualização em memória ou a persistência no servidor.
     try { localStorage.removeItem(key); } catch (_) {}
@@ -916,6 +921,7 @@ const CACHES_DE_SESSAO = [
   'smm_users_cache', 'smm_whitelist_cache',
 ];
 function limparCachesLocais() {
+  _cacheMemoria.clear();
   CACHES_DE_SESSAO.forEach(k => { try { localStorage.removeItem(k); } catch(e) {} });
   try {
     Object.keys(localStorage)
@@ -1395,6 +1401,21 @@ const DB = {
 // por ser um blob global sem dono/tenant, nunca purgado, que podia
 // vazar equipamento de um contrato apagado/reaproveitado pra outro
 // tenant (mesmo achado corrigido no backend em machine_db).
+// Lista de contratos das telas. O servidor já devolve só o que o usuário pode
+// ver: nunca refiltrar pelo vínculo do usuário aqui. Sem conexão, usa a última
+// lista guardada neste aparelho, com aviso.
+async function carregarContratosDaTela() {
+  try {
+    const contratos = await DB.getContratos();
+    safeLocalStorageSetJSON('smm_contracts', contratos, { stripBinaries: true });
+    return contratos;
+  } catch (e) {
+    const guardados = e.transient ? safeLocalStorageGetJSON('smm_contracts', []) : [];
+    if (typeof showToast === 'function') showToast(`⚠️ Não foi possível carregar os contratos: ${e.message}${guardados.length ? ' Usando a última lista guardada neste aparelho.' : ''}`, 6000);
+    return guardados;
+  }
+}
+window.carregarContratosDaTela = carregarContratosDaTela;
 function getEffDB() {
   const db = {};
   try {

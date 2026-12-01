@@ -333,7 +333,7 @@ body{padding-bottom:80px;background:var(--bg);color:var(--text);}
 </div>
 
 <script src="config.js"></script>
-<script src="api-client.js?v=20261116.1"></script>
+<script src="api-client.js?v=20261201.1"></script>
 <script>
 // ── Auth ──────────────────────────────────────────────────────────
 const user = getCurrentUser();
@@ -977,7 +977,7 @@ function handleServicoFile(e) {
 function openNewContract() {
   const u = getCurrentUser();
   if (!u || !['admin','admin_cliente','diretor','supervisor'].includes(u.role)) { showToast('Apenas admin, diretor ou supervisor pode criar contratos'); return; }
-  editId = null; pendingChecklist = undefined; _checklistSalvo = null; pendingEquip = []; pendingDocs = []; pendingServicos = []; pendingParametrosCusto = [];
+  editId = null; _novoContratoId = null; pendingChecklist = undefined; _checklistSalvo = null; pendingEquip = []; pendingDocs = []; pendingServicos = []; pendingParametrosCusto = [];
   document.getElementById('form-title').textContent = 'Novo contrato';
   ['numero','razao','cnpj','tel','end','resp','email','inicio','fim','art','obs','resp-tec','crea']
     .forEach(f => { const el=document.getElementById('f-'+f); if(el) el.value=''; });
@@ -1056,6 +1056,7 @@ function mostrarMotivoModeloCorretiva() {
   document.getElementById('motivo-modelo-corretiva-field').style.display = _mudouModeloCorretiva() ? '' : 'none';
 }
 
+let _novoContratoId = null;   // mesmo id ao tentar de novo um envio sem resposta
 async function saveContract(btn) {
   const numero = document.getElementById('f-numero').value.trim();
   const razao  = document.getElementById('f-razao').value.trim();
@@ -1067,7 +1068,7 @@ async function saveContract(btn) {
   const restore = setActionBusy(btn, true, 'Salvando contrato…');
   load();
   const c = {
-    id:          editId || ('c-'+Date.now()),
+    id:          editId || _novoContratoId || ('c-'+Date.now()),
     numero, razao,
     cnpj:        document.getElementById('f-cnpj').value.trim(),
     tel:         document.getElementById('f-tel').value.trim(),
@@ -1098,9 +1099,6 @@ async function saveContract(btn) {
     updatedAt:   Date.now(),
   };
   if (!editId) c.createdAt = Date.now();
-  const idx = contracts.findIndex(x=>x.id===editId);
-  if (idx>=0) contracts[idx]=c; else contracts.push(c);
-  save();
 
   // Assinatura digital: o SERVIDOR assina (autoSign, igual aos demais
   // módulos) e devolve o resultado na resposta — antes, o navegador
@@ -1110,7 +1108,17 @@ async function saveContract(btn) {
   // assinatura "funcionava" só pra admin master; pra todo o resto, caía no
   // fallback local (hash:null) sem avisar.
   try {
+    // Envio recusado antes (ex.: número repetido) não pode travar a correção:
+    // este salvamento leva o contrato inteiro e substitui o recusado.
+    try {
+      const fila = await getOutbox();
+      for (const r of await fila.list()) if (r.entity === 'contratos:' + c.id && r.state === 'review') await fila.discard(r.id);
+    } catch (_) {}
     const resp = await DB.saveContrato(c);
+    const idx = contracts.findIndex(x => x.id === c.id);
+    if (idx >= 0) contracts[idx] = c; else contracts.push(c);
+    _novoContratoId = null;
+    save();
     // Lista e versão do checklist são normalizadas no servidor: força reler
     // o detalhe na próxima edição.
     if (c.checklistPadrao === 'familia') { c.equipamentosCount = c.equipamentos.length; pendingChecklist = undefined; save(); }
@@ -1126,7 +1134,10 @@ async function saveContract(btn) {
       showToast(`✅ Contrato ${c.numero} salvo no servidor!`);
     }
   } catch(e) {
-    showToast(`Erro ao salvar no servidor: ${e.message}`, 4000);
+    _novoContratoId = !editId && e.transient ? c.id : null;
+    showToast(e.pending && e.transient
+      ? `⚠️ Contrato guardado neste aparelho, ainda NÃO confirmado no servidor: ${e.message}`
+      : `Erro ao salvar no servidor: ${e.message}`, 6000);
     return;
   } finally {
     restore();

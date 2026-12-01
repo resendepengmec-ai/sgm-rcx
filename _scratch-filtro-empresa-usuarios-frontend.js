@@ -77,7 +77,7 @@ function montarSandbox() {
   }
   const sandbox = {
     console,
-    localStorage,
+    localStorage, _cacheMemoria: new Map(),
     document: { getElementById: id => elementoFalso(id) },
     // filterUsersByCompany/Contract (reais) leem _usersCache e chamam
     // getCurrentUser() pra re-renderizar — mesma dupla de toda aba admin.

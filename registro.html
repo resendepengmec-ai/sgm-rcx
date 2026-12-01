@@ -271,7 +271,7 @@ body { padding-bottom: 80px; background: var(--bg); color: var(--text); }
 </nav>
 
 <script src="config.js"></script>
-<script src="api-client.js?v=20261116.1"></script>
+<script src="api-client.js?v=20261201.1"></script>
 <script src="pdf-seguro.js"></script>
 <script>
 (async function() {
@@ -2395,10 +2395,9 @@ function showToast(msg){const t=document.getElementById('toast');t.textContent=m
 let _contratosFrescosReg = [];
 async function populateContractDropdownsReg() {
   try {
-    const contratos = await DB.getContratos();
-    // Mantém o cache local completo (equipamentos inclusos) atualizado —
+    // Também atualiza o cache local completo (equipamentos inclusos) —
     // é dele que getEffDB() lê os dados do contrato pra autocompletar a TAG.
-    safeLocalStorageSetJSON('smm_contracts', contratos, { stripBinaries: true });
+    const contratos = await carregarContratosDaTela();
     // Guardado também em variável (não em localStorage) pra decidir, na
     // hora, se o botão "Pegar assinatura do cliente" aparece — ver
     // renderOSList. Vem sempre fresco do servidor nesta função.
@@ -2468,11 +2467,8 @@ function renderOSList() {
   const allOS = ordensCache;
   const user = getCurrentUser();
   const userRole = user?.role || '';
-  // Filtrar por contratos do usuário se estiver vinculado
-  const userContracts = user?.contract ? String(user.contract).split(',').map(s=>s.trim()).filter(Boolean) : [];
-  const filteredByContract = userContracts.length
-    ? allOS.filter(o => userContracts.includes(o.contrato || o.client))
-    : allOS;
+  // O servidor já devolve só as O.S. dos contratos permitidos ao usuário.
+  const filteredByContract = allOS;
   // Técnico: só vê O.S. abertas e em execução
   // Admin/Gestor/Diretor/Supervisor: vê todas
   let visible = ['admin','diretor','supervisor','gestor'].includes(userRole)

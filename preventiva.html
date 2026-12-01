@@ -354,7 +354,7 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <script src="config.js"></script>
-<script src="api-client.js?v=20261116.1"></script>
+<script src="api-client.js?v=20261201.1"></script>
 <script>
 // ── Checklist definitions ──
 const CHECKLIST = {
@@ -405,7 +405,7 @@ let plans = safeLocalStorageGetJSON('prev_plans', []);
 
 // Marcador de build: permite confirmar num relance qual versão está no ar
 // (útil porque o Safari do iOS costuma servir HTML antigo do cache).
-const APP_BUILD = '2026-11-30.1';
+const APP_BUILD = '2026-12-01.1';
 try {
   window.__SGM_BUILD = APP_BUILD;
   console.log('SGM preventiva build', APP_BUILD);
@@ -507,32 +507,30 @@ const fmtDate = ts => ts ? new Date(ts).toLocaleDateString('pt-BR') : '—';
 let _contratosFrescos = [];
 async function populateContractDropdowns() {
   try {
-    const contratos = await DB.getContratos();
-    // Mantém o cache local completo (equipamentos inclusos) atualizado —
+    // Também atualiza o cache local completo (equipamentos inclusos) —
     // é dele que getEffDB() lê os dados do contrato pra autocompletar a TAG.
-    safeLocalStorageSetJSON('smm_contracts', contratos, { stripBinaries: true });
+    const contratos = await carregarContratosDaTela();
     // Guardado também em variável (não em localStorage) pra decidir, na
     // hora, se o botão "Pegar assinatura do cliente" aparece — ver
     // renderPlansList. Vem sempre fresco do servidor nesta função.
     _contratosFrescos = contratos;
-    const user = getCurrentUser();
-    const userContract = user?.contract;
-    const visible = userContract
-      ? contratos.filter(c => String(userContract).split(',').map(s=>s.trim()).includes(c.numero))
-      : contratos;
+    const visible = contratos;
+    const opcao = (c, cur) => `<option value="${esc(c.numero)}" ${cur===c.numero?'selected':''}>${esc(c.numero)}</option>`;
 
     const formSel = document.getElementById('f-client');
     if (formSel) {
       const cur = formSel.value;
       formSel.innerHTML = '<option value="">Selecione o contrato…</option>' +
-        visible.map(c => `<option value="${c.numero}" ${cur===c.numero?'selected':''}>${c.numero}</option>`).join('');
+        visible.map(c => opcao(c, cur)).join('');
+      // Lista recarregada com a tela de criação aberta: atualiza o painel.
+      if (document.getElementById('screen-new')?.classList.contains('active')) renderBatchPanel();
     }
 
     const filterSel = document.getElementById('f-contract');
     if (filterSel) {
       const cur = filterSel.value;
       filterSel.innerHTML = '<option value="">📋 Todos os contratos</option>' +
-        visible.map(c => `<option value="${c.numero}" ${cur===c.numero?'selected':''}>${c.numero}</option>`).join('');
+        visible.map(c => opcao(c, cur)).join('');
     }
   } catch(e) { /* backend offline: mantém dropdown vazio */ }
 }
@@ -1008,6 +1006,8 @@ function startNew() {
   document.getElementById('f-obs').value='';
   renderBatchPanel();
   switchTab('new');
+  // Contrato cadastrado depois que esta página foi aberta entra na lista.
+  populateContractDropdowns();
 }
 function cancelNew() { switchTab('list'); }
 
@@ -1072,9 +1072,9 @@ function renderBatchPanel() {
           <div style="font-size:11px;color:#64748b">${byEstab[est].length} equipamento(s)${(() => { const n = byEstab[est].filter(e => !equipamentoOperante(e)).length; return n ? ` · ⛔ ${n} inoperante(s), listado(s) sem execução` : ''; })()}</div>
         </div>
         <div style="display:flex;gap:4px">
-          ${[1,2,3].map(lv => `<button type="button" onclick="setBatchLevel('${est.replace(/'/g,"\\'")}',${lv})"
+          ${[1,2,3].map(lv => `<button type="button" data-est="${esc(est)}" onclick="setBatchLevel(this.dataset.est,${lv})"
             style="padding:4px 10px;border-radius:6px;border:1px solid ${n===lv?'#7c3aed':'#cbd5e1'};background:${n===lv?'#ede9fe':'#fff'};color:${n===lv?'#5b21b6':'#334155'};font-size:11px;font-weight:600;cursor:pointer">N${lv}</button>`).join('')}
-          <button type="button" onclick="setBatchLevel('${est.replace(/'/g,"\\'")}','')"
+          <button type="button" data-est="${esc(est)}" onclick="setBatchLevel(this.dataset.est,'')"
             style="padding:4px 8px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#64748b;font-size:11px;cursor:pointer" title="Não gerar plano">—</button>
         </div>
       </div>`;
@@ -1139,6 +1139,10 @@ async function createPreventivaPlans(candidates,btn) {
       if(duplicates.length && !await confirmPreventiva('Este estabelecimento já tem plano para '+fmtMonth(plan.period)+': '+duplicates.map(p=>'N'+p.level+' (criado em '+fmtDate(p.createdAt)+')').join(', ')+'. Deseja criar outro plano para o mesmo período?'))return;
       existing.push(plan);
     }
+    // Técnico vinculado só a outros contratos não veria o plano.
+    const acesso=tecnicosContratos.get(drafts[0].tech);
+    if(Array.isArray(acesso) && !acesso.includes(drafts[0].client) &&
+      !await confirmPreventiva(`O técnico escolhido não tem acesso ao contrato ${drafts[0].client} e não verá o plano. Vincule o contrato a ele em Administração > Usuários.`))return;
     for(const plan of drafts) {
       if(completedCreationIds.has(plan.id)){completed++;if(plan._dirty)queued=true;continue;}
       if(!plans.some(p=>p.id===plan.id))plans.unshift(plan);
@@ -2501,11 +2505,13 @@ async function printFilteredVolume(filtered, volume, sessao, stats) {
 }
 
 // Popula dropdown de técnicos a partir dos usuários cadastrados
+const tecnicosContratos=new Map();   // e-mail → contratos vinculados (null = todos)
 async function loadTechnicians() {
   const sel = document.getElementById('f-tech');
   if (!sel) return;
   try {
     const techs = await DB.getTechnicians();
+    (techs||[]).forEach(u => tecnicosContratos.set(u.email, u.contratos ?? null));
     sel.innerHTML = '<option value="">Selecione um técnico…</option>' +
       (techs||[]).map(u => `<option value="${esc(u.email)}" data-name="${esc(u.name||u.email)}">${esc(u.name||u.email)} · ${esc(u.role)}</option>`).join('');
   } catch(e) {
@@ -2579,6 +2585,8 @@ loadPrestadoraConfig();
 // contrato já vier preenchido (ex.: alguma restauração futura de estado),
 // o botão de assinatura usa dado fresco, nunca a 1ª pintura sem contrato.
 populateContractDropdowns().then(renderPlansList);
+// Página restaurada pelo botão Voltar: lista de contratos pode estar antiga.
+window.addEventListener('pageshow', e => { if (e.persisted) populateContractDropdowns(); });
 
 </script>
 </body>

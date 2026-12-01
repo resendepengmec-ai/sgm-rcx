@@ -523,7 +523,7 @@ body { padding-bottom: 80px; background: var(--bg); color: var(--text); }
 </nav>
 
 <script src="config.js"></script>
-<script src="api-client.js?v=20261116.1"></script>
+<script src="api-client.js?v=20261201.1"></script>
 <script>
 // ── Auth guard ──
 (function() {
@@ -3908,12 +3908,11 @@ function showToast(msg) {
 // ── Contratos ──
 async function populateContractDropdowns() {
   try {
-    const contratos = await DB.getContratos();
+    const contratos = await carregarContratosDaTela();
     // Mantém o cache local completo (equipamentos + serviços) atualizado —
     // é dele que _getAvailableServices() e getEffDB() leem os dados do
     // contrato selecionado. Sem isso, ficavam presos ao que contratos.html
     // tivesse gravado por último (ou vazio, se o usuário nunca abriu lá).
-    safeLocalStorageSetJSON('smm_contracts', contratos, { stripBinaries: true });
 
     // O backend já retorna só os contratos permitidos pro usuário — não
     // precisa refiltrar aqui (o filtro antigo comparava como valor único e
