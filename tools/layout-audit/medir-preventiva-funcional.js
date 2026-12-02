@@ -10,10 +10,10 @@ const F = require('./fixture-funcional'), C = F.C;
 const API = 'https://smm-backend-a8a4.onrender.com';
 const VISAO = process.argv[2] || 'equipamento';
 
-async function abrirPlano(b, PLANO, viewport = { width: 390, height: 844 }) {
+async function abrirPlano(b, PLANO, { viewport = { width: 390, height: 844 }, visao = VISAO, offline = () => false } = {}) {
   const page = await (await b.newContext({ viewport })).newPage();
   const erros = []; page.on('pageerror', e => erros.push(e.stack || e.message));
-  await page.addInitScript(([jwt, visao]) => { sessionStorage.setItem('smm_jwt', jwt); localStorage.setItem('smm_prev_visao', visao); }, [sessao('admin'), VISAO]);
+  await page.addInitScript(([jwt, visao]) => { sessionStorage.setItem('smm_jwt', jwt); if (visao) localStorage.setItem('smm_prev_visao', visao); }, [sessao('admin'), visao]);
   const eqSrv = t => PLANO.equipments.find(e => e.tag === t);
   const resp = (route, status, data) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(status < 400 ? { ok: true, data } : { ok: false, error: data }) });
   const enviados = [];
@@ -30,6 +30,7 @@ async function abrirPlano(b, PLANO, viewport = { width: 390, height: 844 }) {
     const rq = route.request(), u = rq.url();
     if (u.startsWith(API)) {
       const p = new URL(u).pathname.replace(/^\/api/, '');
+      if (offline() && rq.method() === 'POST') return route.abort();
       if (p === '/contratos' && rq.method() === 'GET') return resp(route, 200, [...CONTRATOS, F.CONTRATO]);
       if (p === '/preventiva' && rq.method() === 'GET') return resp(route, 200, [{ ...PLANO, checklist: undefined, porItem: true }]);
       if (p === '/preventiva/' + PLANO.id && rq.method() === 'GET') return resp(route, 200, PLANO);
@@ -110,7 +111,7 @@ async function medirPorGrupo(page) {
   }
   return { toques, maxControles };
 }
-module.exports = { abrirPlano, controles, concluidos };
+module.exports = { abrirPlano, controles, concluidos, medirPorGrupo };
 if (require.main === module) (async () => {
   const b = await pw.chromium.launch();
   const PLANO = F.plano();

@@ -1551,6 +1551,60 @@ function infoDoItem(item) {
   if (item?.fotoNC) linhas.push('Foto obrigatória em não conforme');
   return linhas;
 }
+// Visão por grupo: só para plano em que todos os itens do nível são C/NC/NA.
+function planoSoFuncionamento(plan) {
+  const m = plan?.checklist?.modelo, nivel = Number(plan?.level) || 1;
+  return Array.isArray(m) && m.length > 0 && m.filter(i => i.nivel <= nivel).every(i => i.tipo === 'cnc');
+}
+// Grupos de um estabelecimento: "Geral" (itens da família geral, para todas
+// as TAGs, uma vez) e um por família presente. Cada item lista só as TAGs a
+// que se aplica. Resultado: [{familia, nome, eis, itens:[{item, eis}]}].
+function agruparPorGrupo(plan, estabelecimento) {
+  const ordemItem = new Map((plan?.checklist?.modelo || []).map((i, n) => [i.id, n]));
+  const tag = e => String(e.tag ?? '').trim();
+  const eqs = (plan?.equipments || []).map((eq, ei) => ({ eq, ei }))
+    .filter(({ eq }) => eq && eq.inoperante !== true && String(eq.estabelecimento || '') === estabelecimento)
+    .sort((a, b) => tag(a.eq).localeCompare(tag(b.eq), 'pt-BR', { numeric: true }));
+  const grupos = new Map();
+  eqs.forEach(({ eq, ei }) => itensDoEquipamento(plan, eq).forEach(item => {
+    if (!grupos.has(item.familia)) grupos.set(item.familia, { familia: item.familia,
+      nome: item.familia === 'geral' ? 'Geral (todos os equipamentos)' : NOMES_CHECKLIST[item.familia] || item.familia, eis: [], itens: new Map() });
+    const g = grupos.get(item.familia);
+    if (!g.eis.includes(ei)) g.eis.push(ei);
+    if (!g.itens.has(item.id)) g.itens.set(item.id, { item, eis: [] });
+    g.itens.get(item.id).eis.push(ei);
+  }));
+  const familias = Object.keys(NOMES_CHECKLIST);
+  return [...grupos.values()].sort((a, b) => familias.indexOf(a.familia) - familias.indexOf(b.familia))
+    .map(g => ({ ...g, itens: [...g.itens.values()].sort((a, b) => ordemItem.get(a.item.id) - ordemItem.get(b.item.id)) }));
+}
+const _ncSemFoto = (plan, eq, item) => item.fotoNC && eq.respostas?.[item.id]?.r === 'NC' &&
+  !(plan.fotosNC || []).some(p => p && p.tag === eq.tag && p.itemId === item.id);
+function progressoGrupo(plan, grupo) {
+  const p = { feitos: 0, total: 0, nc: 0, semFoto: 0 };
+  grupo.itens.forEach(({ item, eis }) => eis.forEach(ei => {
+    const eq = plan.equipments[ei], r = eq.respostas?.[item.id];
+    p.total++;
+    if (r) p.feitos++;
+    if (r?.r === 'NC') p.nc++;
+    if (_ncSemFoto(plan, eq, item)) p.semFoto++;
+  }));
+  return p;
+}
+// "Grupo funcionando": C para os itens não críticos ainda sem resposta.
+function aplicarGrupoFuncionando(plan, grupo) {
+  return grupo.itens.filter(({ item }) => !item.critico).flatMap(({ item, eis }) => eis
+    .filter(ei => !plan.equipments[ei].respostas?.[item.id])
+    .map(ei => ({ tag: plan.equipments[ei].tag, itemId: item.id, r: 'C', lote: true })));
+}
+// Primeira célula sem resposta (ou NC sem a foto exigida): {grupo, itemId, ei}.
+function proximoPendente(plan, grupos) {
+  for (let g = 0; g < grupos.length; g++) for (const { item, eis } of grupos[g].itens) for (const ei of eis) {
+    const eq = plan.equipments[ei];
+    if (!eq.respostas?.[item.id] || _ncSemFoto(plan, eq, item)) return { grupo: g, itemId: item.id, ei };
+  }
+  return null;
+}
 // </checklist-grupo>
 function textoRespostaChecklist(item, r) {
   if (!r) return 'sem resposta';
