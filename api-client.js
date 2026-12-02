@@ -1310,6 +1310,8 @@ const DB = {
   // Direto, sem fila: só faz sentido com o servidor respondendo.
   // Checklist por família: respostas por item e foto da não conformidade.
   setPreventivaRespostas: (id, body) => reliableWrite('POST',`/preventiva/${encodeURIComponent(id)}/respostas`,body,'preventiva:'+id),
+  // Visão por grupo: { itens:[{tag,itemId,r,obs?,lote?,confirmadoCritico?}], grupo? } — várias TAGs, uma gravação.
+  salvarRespostasLote: (id, body) => reliableWrite('POST',`/preventiva/${encodeURIComponent(id)}/respostas-lote`,body,'preventiva:'+id),
   addPreventivaFotoNC: async (id,tag,itemId,photo) => {const r=await reliableWrite('POST',`/preventiva/${id}/foto-nc`,{tag,itemId,photo},'preventiva:'+id);if(r?.photo)r.photo=restoreLocalBytes(r.photo,photo);return r;},
   delPreventivaFotoNC: (id, photoId) => reliableWrite('DELETE',`/preventiva/${id}/foto-nc/${encodeURIComponent(photoId)}`,null,'preventiva:'+id),
   getChecklistPadrao: () => API.get('/checklists/padrao'),
