@@ -1218,15 +1218,15 @@ function definirFamiliaChecklist(chave, familia) {
 function usarBibliotecaPadrao() { pendingChecklist = _checklistSalvo ? null : undefined; renderChecklistFamilia(); }
 
 const _TIPO_RESPOSTA_TXT = { cnc: 'Conforme / Não conforme / N.A.', valor: 'Valor', valor_cnc: 'Valor + C/NC', data: 'Data' };
-const _COLUNAS_CHECKLIST = ['Família', 'Nível', 'Item de verificação', 'Resposta', 'Unidade', 'Mínimo', 'Máximo', 'Foto se NC', 'Crítico', 'Somente para', 'Exceto para'];
+const _COLUNAS_CHECKLIST = ['Família', 'Nível', 'Item de verificação', 'Resposta', 'Unidade', 'Mínimo', 'Máximo', 'Foto se NC', 'Crítico', 'Somente para', 'Exceto para', 'Info'];
 async function baixarModeloChecklist() {
   try {
     await _bibliotecaChecklist();
     const { itens } = _checklistAtual();
     const linhas = itens.map(i => [NOMES_CHECKLIST[i.familia] || i.familia, 'N' + i.nivel, i.item, _TIPO_RESPOSTA_TXT[i.tipo], i.unidade || '',
-      i.min ?? '', i.max ?? '', i.fotoNC === false ? 'Não' : 'Sim', i.critico ? 'Sim' : 'Não', [].concat(i.aplica || []).join(', '), [].concat(i.exceto || []).join(', ')]);
+      i.min ?? '', i.max ?? '', i.fotoNC === false ? 'Não' : 'Sim', i.critico ? 'Sim' : 'Não', [].concat(i.aplica || []).join(', '), [].concat(i.exceto || []).join(', '), i.info || '']);
     const ws = XLSX.utils.aoa_to_sheet([_COLUNAS_CHECKLIST, ...linhas]);
-    ws['!cols'] = [22, 7, 70, 30, 9, 9, 9, 11, 9, 34, 34].map(wch => ({ wch }));
+    ws['!cols'] = [22, 7, 70, 30, 9, 9, 9, 11, 9, 34, 34, 70].map(wch => ({ wch }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Checklist');
     XLSX.writeFile(wb, 'checklist-preventiva.xlsx');
@@ -1239,7 +1239,7 @@ function lerPlanilhaChecklist(abas) {
   const norm = s => _normImport(s).replace(/[^A-Z0-9#]+/g, ' ').trim();
   const nomes = { familia: ['FAMILIA'], nivel: ['NIVEL'], item: ['ITEM DE VERIFICACAO', 'ITEM', 'VERIFICACAO'], resposta: ['RESPOSTA', 'TIPO DE RESPOSTA'],
     unidade: ['UNIDADE'], min: ['MINIMO', 'MIN'], max: ['MAXIMO', 'MAX'], foto: ['FOTO SE NC', 'FOTO SE NAO CONFORME', 'FOTO'], critico: ['CRITICO'],
-    aplica: ['SOMENTE PARA'], exceto: ['EXCETO PARA'] };
+    aplica: ['SOMENTE PARA'], exceto: ['EXCETO PARA'], info: ['INFO', 'DETALHES', 'COMO VERIFICAR'] };
   const sim = v => /^(S|SIM|X|TRUE|VERDADEIRO|1)$/.test(_normImport(v));
   const numero = v => String(v ?? '').trim().replace(',', '.');
   const vistos = new Set();
@@ -1265,6 +1265,7 @@ function lerPlanilhaChecklist(abas) {
       if ((min && !Number.isFinite(Number(min))) || (max && !Number.isFinite(Number(max)))) return falha('mínimo ou máximo não é número');
       if ((min || max) && tipo !== 'valor') return falha('limites só valem para resposta Valor');
       if (min && max && Number(min) > Number(max)) return falha('mínimo maior que o máximo');
+      const info = cel('info').replace(/\s+/g, ' ').slice(0, 400);
       const chave = [familia, nivel, _normImport(item)].join('|');
       if (vistos.has(chave)) return falha('item repetido na mesma família e nível');
       vistos.add(chave);
@@ -1272,7 +1273,8 @@ function lerPlanilhaChecklist(abas) {
       const unidade = cel('unidade') || (cel('resposta').match(/\(([^)]{1,12})\)/) || [])[1] || '';
       itens.push({ familia, nivel, item, tipo, fotoNC: col.foto === undefined ? true : sim(cel('foto')), critico: sim(cel('critico')),
         ...(unidade ? { unidade } : {}), ...(min ? { min: Number(min) } : {}), ...(max ? { max: Number(max) } : {}),
-        ...(palavras('aplica').length ? { aplica: palavras('aplica') } : {}), ...(palavras('exceto').length ? { exceto: palavras('exceto') } : {}) });
+        ...(palavras('aplica').length ? { aplica: palavras('aplica') } : {}), ...(palavras('exceto').length ? { exceto: palavras('exceto') } : {}),
+        ...(info ? { info } : {}) });
     });
   });
   if (!itens.length && !erros.length) erros.push('Nenhuma aba com as colunas Nível e Item de verificação.');
@@ -1289,10 +1291,11 @@ function importarChecklist(input) {
       const wb = XLSX.read(new Uint8Array(ev.target.result), { type: 'array' });
       const r = lerPlanilhaChecklist(wb.SheetNames.map(nome => ({ nome, linhas: XLSX.utils.sheet_to_json(wb.Sheets[nome], { header: 1, defval: '', blankrows: true }) })));
       if (!r.erros.length) { pendingChecklist = r.itens; renderChecklistFamilia(); }
+      const medicao = r.itens.filter(i => i.tipo !== 'cnc').length;
       const porFam = Object.entries(NOMES_CHECKLIST).map(([f, n]) => [n, r.itens.filter(i => i.familia === f).length]).filter(x => x[1]);
       document.getElementById('checklist-import-msg').innerHTML = r.erros.length
         ? `<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:8px 10px;font-size:12px;color:var(--danger);margin-bottom:8px">Nada foi importado. Corrija na planilha:<br>${r.erros.slice(0, 15).map(esc).join('<br>')}${r.erros.length > 15 ? `<br>e mais ${r.erros.length - 15}` : ''}</div>`
-        : `<div style="background:var(--success-bg);border:1px solid #bbf7d0;border-radius:8px;padding:8px 10px;font-size:12px;color:var(--success);margin-bottom:8px">✅ ${r.itens.length} itens, ${r.itens.filter(i => i.critico).length} críticos: ${porFam.map(([n, q]) => `${esc(n)} ${q}`).join(' · ')}. Salve o contrato para gravar.</div>`;
+        : `<div style="background:var(--success-bg);border:1px solid #bbf7d0;border-radius:8px;padding:8px 10px;font-size:12px;color:var(--success);margin-bottom:8px">✅ ${r.itens.length} itens, ${r.itens.filter(i => i.critico).length} críticos: ${porFam.map(([n, q]) => `${esc(n)} ${q}`).join(' · ')}. Salve o contrato para gravar.</div>${medicao ? `<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;font-size:12px;color:#92400e;margin-bottom:8px">Este checklist tem ${medicao} itens de medição; a visão por grupo é só de funcionamento e esses planos abrirão na visão por equipamento.</div>` : ''}`;
     } catch (e) { showToast('Não foi possível ler a planilha: ' + e.message); }
   };
   reader.readAsArrayBuffer(file);

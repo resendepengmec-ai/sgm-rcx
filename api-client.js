@@ -1537,6 +1537,19 @@ function pendenciasChecklist(plan, eq, nivel) {
   };
 }
 // </checklist-familia>
+// <checklist-grupo>
+// Conteúdo do balão ⓘ: o "como verificar" do contrato ou, sem ele, o que
+// estiver entre parênteses/depois de " — " no texto; mais críticos e foto.
+function infoDoItem(item) {
+  const linhas = [];
+  const m = String(item?.item || '').match(/ — (.+)$|\(([^)]+)\)/);
+  if (item?.info) linhas.push(String(item.info));
+  else if (m) linhas.push((m[1] || m[2]).trim());
+  if (item?.critico) linhas.push('Item crítico: não conforme abre O.S.');
+  if (item?.fotoNC) linhas.push('Foto obrigatória em não conforme');
+  return linhas;
+}
+// </checklist-grupo>
 function textoRespostaChecklist(item, r) {
   if (!r) return 'sem resposta';
   const valor = r.valor === undefined ? '' : item.tipo === 'data' ? String(r.valor).split('-').reverse().join('/')
