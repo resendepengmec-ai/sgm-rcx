@@ -10,8 +10,8 @@ const F = require('./fixture-funcional'), C = F.C;
 const API = 'https://smm-backend-a8a4.onrender.com';
 const VISAO = process.argv[2] || 'equipamento';
 
-async function abrirPlano(b, PLANO, { viewport = { width: 390, height: 844 }, visao = VISAO, offline = () => false } = {}) {
-  const page = await (await b.newContext({ viewport })).newPage();
+async function abrirPlano(b, PLANO, { viewport = { width: 390, height: 844 }, visao = VISAO, offline = () => false, host = '127.0.0.1', ctx = { viewport } } = {}) {
+  const page = await (await b.newContext(ctx)).newPage();
   const erros = []; page.on('pageerror', e => erros.push(e.stack || e.message));
   await page.addInitScript(([jwt, visao]) => { sessionStorage.setItem('smm_jwt', jwt); if (visao) localStorage.setItem('smm_prev_visao', visao); }, [sessao('admin'), visao]);
   const eqSrv = t => PLANO.equipments.find(e => e.tag === t);
@@ -56,7 +56,7 @@ async function abrirPlano(b, PLANO, { viewport = { width: 390, height: 844 }, vi
       }
       return responder(route, 'admin');
     }
-    if (new URL(u).hostname === '127.0.0.1') {
+    if (new URL(u).hostname === host) {
       const full = path.join(RAIZ, decodeURIComponent(new URL(u).pathname));
       if (!fs.existsSync(full)) return route.fulfill({ status: 404, body: '' });
       const t = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css' }[path.extname(full)] || 'application/octet-stream';
@@ -64,7 +64,7 @@ async function abrirPlano(b, PLANO, { viewport = { width: 390, height: 844 }, vi
     }
     return route.abort();
   });
-  await page.goto('http://127.0.0.1:8099/preventiva.html');
+  await page.goto(`http://${host}${host === '127.0.0.1' ? ':8099' : ''}/preventiva.html`);
   await page.waitForFunction(id => typeof openPlan === 'function' && plans.some(p => p.id === id), PLANO.id, { timeout: 15000 });
   await page.evaluate(id => openPlan(id), PLANO.id);
   await page.waitForFunction(() => document.querySelectorAll('#exec-list button').length > 3, null, { timeout: 8000 });

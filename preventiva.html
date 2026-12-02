@@ -174,7 +174,10 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 .folha-fundo{position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:400;display:flex;align-items:flex-end;justify-content:center;}
 .folha{position:relative;background:var(--surface);width:100%;max-width:560px;max-height:85vh;overflow-y:auto;border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));}
 .folha-fechar{position:absolute;top:6px;right:6px;width:44px;height:44px;border:0;background:none;font-size:18px;cursor:pointer;color:var(--text-2);}
-.folha-tit{font-size:15px;margin:0 44px 2px 0;overflow-wrap:anywhere;}
+.folha-tit{font-size:15px;margin:0 44px 2px 0;min-height:40px;overflow-wrap:anywhere;}
+/* Na folha: remover foto fica abaixo da miniatura, com 44 px, sem cobrir nada */
+.folha .pfi-ops{gap:8px;}
+.folha .nc-foto-rm{position:static!important;display:block;width:56px!important;height:44px!important;border-radius:8px!important;margin-top:4px;font-size:16px!important;}
 .folha-sub{font-size:12px;color:var(--text-2);margin-bottom:6px;}
 .folha .pfi .chk-btn{min-height:44px;}
 .info-btn{flex:none;width:44px;height:44px;border:0;background:none;border-radius:50%;font-size:20px;line-height:1;color:var(--primary);cursor:pointer;}
@@ -399,7 +402,7 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <script src="config.js"></script>
-<script src="api-client.js?v=20261201.1"></script>
+<script src="api-client.js?v=20261202.1"></script>
 <script>
 // ── Checklist definitions ──
 const CHECKLIST = {
@@ -450,7 +453,7 @@ let plans = safeLocalStorageGetJSON('prev_plans', []);
 
 // Marcador de build: permite confirmar num relance qual versão está no ar
 // (útil porque o Safari do iOS costuma servir HTML antigo do cache).
-const APP_BUILD = '2026-12-01.1';
+const APP_BUILD = '2026-12-02.1';
 try {
   window.__SGM_BUILD = APP_BUILD;
   console.log('SGM preventiva build', APP_BUILD);
@@ -1569,7 +1572,7 @@ function itemChecklistHtml(plan, eq, ei, i, r, naFolha) {
       <div class="pfi-ops"><button class="chk-btn active-nc" onclick="salvarNC(${ei},'${id}')">Salvar não conformidade</button><button class="chk-btn" onclick="cancelarNC(${ei},'${id}')">Cancelar</button></div>`
     : r?.r === 'NC' ? `<div style="font-size:12px;color:var(--danger);margin-top:6px;overflow-wrap:anywhere">${esc(r.obs || '')}${r.osId ? ' · 🔧 O.S. aberta' : ''}</div>
       <div class="pfi-ops" style="margin-top:6px">
-        ${fotos.map(p => `<div style="position:relative;width:56px;height:56px"><img ${fotoAttrs(p)} alt="Foto da não conformidade" style="width:56px;height:56px;object-fit:cover;border-radius:6px;cursor:pointer" onclick="abrirLightboxDeImg(this,showPhotoZoom)"><button data-pid="${esc(p.id)}" onclick="event.stopPropagation();removeFotoNC(${ei},this.dataset.pid)" aria-label="Remover foto" style="position:absolute;top:-6px;right:-6px;width:28px;height:28px;min-width:0;border-radius:50%;background:var(--danger);color:#fff;border:none;font-size:13px;cursor:pointer">×</button><div style="font-size:9px;text-align:center;color:var(--text-3)">${photoSendLabel(p)}</div></div>`).join('')}
+        ${fotos.map(p => `<div style="position:relative;width:56px"><img ${fotoAttrs(p)} alt="Foto da não conformidade" style="width:56px;height:56px;object-fit:cover;border-radius:6px;cursor:pointer" onclick="abrirLightboxDeImg(this,showPhotoZoom)"><button class="nc-foto-rm" data-pid="${esc(p.id)}" onclick="event.stopPropagation();removeFotoNC(${ei},this.dataset.pid)" aria-label="Remover foto" style="position:absolute;top:-6px;right:-6px;width:28px;height:28px;min-width:0;border-radius:50%;background:var(--danger);color:#fff;border:none;font-size:13px;cursor:pointer">×</button><div style="font-size:9px;text-align:center;color:var(--text-3)">${photoSendLabel(p)}</div></div>`).join('')}
         ${fotos.length < 2 ? `<button class="chk-btn" onclick="document.getElementById('nc-foto-${ei}-${id}').click()">📷 Foto da TAG${i.fotoNC && !fotos.length ? ' (obrigatória)' : ''}</button><input type="file" id="nc-foto-${ei}-${id}" accept="image/*" capture="environment" style="display:none" onchange="addFotoNC(${ei},'${id}',this.files[0])">` : ''}
       </div>` : '';
   return `<div class="pfi"><div class="pfi-txt grp-item-txt"><span>${esc(i.item)} ${i.critico ? '<span class="chk-critico">crítico</span>' : ''}${limite ? ` <span style="font-size:11px;color:var(--text-3)">(${esc(limite)})</span>` : ''}</span>${naFolha ? '' : infoBotaoHtml(i)}</div>
@@ -1879,7 +1882,7 @@ async function enviarRespostas(plan, ei, lista) {
 // Servidor confirmou (na hora ou depois, pela fila): vale o que ele gravou,
 // sem apagar resposta mais nova dada neste aparelho enquanto isso.
 function adotarRespostaChecklist(plan, op, response) {
-  if (!porFamilia(plan) || !/\/(respostas|respostas-lote|foto-nc)$/.test(op?.path || '') || !response) return;
+  if (!porFamilia(plan) || !/\/(respostas|foto-nc)/.test(op?.path || '') || !response) return;
   if (/respostas-lote$/.test(op.path)) {
     (response.equipamentos || []).forEach(e => _adotarEquipamento(plan, { tag: e.tag, respostas: e.respostas },
       (op.body?.itens || []).filter(b => String(b.tag) === String(e.tag)), false));
