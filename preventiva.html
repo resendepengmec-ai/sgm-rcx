@@ -177,6 +177,12 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 .folha-tit{font-size:15px;margin:0 44px 2px 0;overflow-wrap:anywhere;}
 .folha-sub{font-size:12px;color:var(--text-2);margin-bottom:6px;}
 .folha .pfi .chk-btn{min-height:44px;}
+.info-btn{flex:none;width:44px;height:44px;border:0;background:none;border-radius:50%;font-size:20px;line-height:1;color:var(--primary);cursor:pointer;}
+.info-btn[aria-expanded=true]{background:#eff6ff;}
+.info-lista{margin:8px 0 0;padding-left:18px;font-size:14px;line-height:1.5;overflow-wrap:anywhere;}
+.info-lista li+li{margin-top:4px;}
+.balao-fundo{background:transparent;}
+.folha.balao{position:fixed;width:min(360px,calc(100vw - 32px));max-height:min(60vh,420px);border-radius:12px;border:1px solid var(--border);box-shadow:0 8px 30px rgba(15,23,42,.2);padding:12px 16px;}
 @media (prefers-reduced-motion: no-preference){.folha{animation:folha-sobe .18s ease-out;}}
 @keyframes folha-sobe{from{transform:translateY(24px);opacity:.6;}}
 
@@ -1544,12 +1550,11 @@ function corpoChecklistHtml(plan, ei) {
         <span style="width:16px;height:16px;border-radius:50%;background:${LEVEL_COLOR[lv]};display:inline-block"></span>
         ${LEVEL_LABEL[lv]} · ${p.total - p.semResposta}/${p.total}${p.semFoto ? ` · ⚠️ ${p.semFoto} NC sem foto` : ''}${!p.semResposta && !p.semFoto ? ' ✅' : ''}
       </div>
-      ${comuns.length ? `<button class="chk-btn" style="width:100%;min-height:44px;font-size:13px;margin-bottom:6px" onclick="tudoConforme(${ei},${lv})">✅ Tudo conforme (${comuns.length} ${comuns.length === 1 ? 'item comum' : 'itens comuns'})</button>
-      <div style="font-size:11px;color:var(--text-3);margin-bottom:4px">Itens críticos, valores e datas são respondidos um a um.</div>` : ''}
+      ${comuns.length ? `<button class="chk-btn" style="width:100%;min-height:44px;font-size:13px;margin-bottom:6px" onclick="tudoConforme(${ei},${lv})">✅ Tudo conforme (${comuns.length} ${comuns.length === 1 ? 'item comum' : 'itens comuns'})</button>` : ''}
       ${doNivel.map(i => itemChecklistHtml(plan, eq, ei, i, resp[i.id])).join('')}`;
   }).join('');
 }
-function itemChecklistHtml(plan, eq, ei, i, r) {
+function itemChecklistHtml(plan, eq, ei, i, r, naFolha) {
   const rasc = _ncRascunho.get(_chaveNC(plan, eq, i.id)), id = esc(i.id);
   const marca = rasc ? 'NC' : r?.r;
   const bt = (v, txt, cls) => `<button class="chk-btn ${marca === v ? cls : ''}" aria-pressed="${marca === v}" onclick="responderItem(${ei},'${id}','${v}')">${txt}</button>`;
@@ -1567,7 +1572,7 @@ function itemChecklistHtml(plan, eq, ei, i, r) {
         ${fotos.map(p => `<div style="position:relative;width:56px;height:56px"><img ${fotoAttrs(p)} alt="Foto da não conformidade" style="width:56px;height:56px;object-fit:cover;border-radius:6px;cursor:pointer" onclick="abrirLightboxDeImg(this,showPhotoZoom)"><button data-pid="${esc(p.id)}" onclick="event.stopPropagation();removeFotoNC(${ei},this.dataset.pid)" aria-label="Remover foto" style="position:absolute;top:-6px;right:-6px;width:28px;height:28px;min-width:0;border-radius:50%;background:var(--danger);color:#fff;border:none;font-size:13px;cursor:pointer">×</button><div style="font-size:9px;text-align:center;color:var(--text-3)">${photoSendLabel(p)}</div></div>`).join('')}
         ${fotos.length < 2 ? `<button class="chk-btn" onclick="document.getElementById('nc-foto-${ei}-${id}').click()">📷 Foto da TAG${i.fotoNC && !fotos.length ? ' (obrigatória)' : ''}</button><input type="file" id="nc-foto-${ei}-${id}" accept="image/*" capture="environment" style="display:none" onchange="addFotoNC(${ei},'${id}',this.files[0])">` : ''}
       </div>` : '';
-  return `<div class="pfi"><div class="pfi-txt">${esc(i.item)} ${i.critico ? '<span class="chk-critico">crítico</span>' : ''}${limite ? ` <span style="font-size:11px;color:var(--text-3)">(${esc(limite)})</span>` : ''}</div>
+  return `<div class="pfi"><div class="pfi-txt grp-item-txt"><span>${esc(i.item)} ${i.critico ? '<span class="chk-critico">crítico</span>' : ''}${limite ? ` <span style="font-size:11px;color:var(--text-3)">(${esc(limite)})</span>` : ''}</span>${naFolha ? '' : infoBotaoHtml(i)}</div>
     <div class="pfi-ops">${campo}${i.tipo === 'cnc' || i.tipo === 'valor_cnc' ? bt('C', 'Conforme', 'active-ok') : ''}${bt('NC', 'Não conforme', 'active-nc')}${bt('NA', 'N.A.', 'active-na')}</div>${nc}</div>`;
 }
 const _numeroChecklist = v => { const s = String(v ?? '').trim().replace(',', '.'); return s !== '' && Number.isFinite(Number(s)) ? Number(s) : null; };
@@ -1701,7 +1706,7 @@ function grupoHtml(plan, g) {
 function itemGrupoHtml(plan, g, { item, eis }) {
   const sem = _semRascunho(plan, eis.filter(ei => !plan.equipments[ei].respostas?.[item.id]).map(ei => ({ tag: plan.equipments[ei].tag, itemId: item.id })));
   return `<div class="grp-item${item.critico ? ' grp-critico' : ''}">
-    <div class="grp-item-txt"><span>${esc(item.item)} ${item.critico ? '<span class="chk-critico">crítico</span>' : ''}</span></div>
+    <div class="grp-item-txt"><span>${esc(item.item)} ${item.critico ? '<span class="chk-critico">crítico</span>' : ''}</span>${infoBotaoHtml(item)}</div>
     ${item.critico && sem.length ? `<button class="chk-btn grp-confirmar" data-k="${esc(g.chave + '|' + item.id)}" onclick="confirmarCritico(this.dataset.k)">✓ Confirmar (${sem.length})</button>` : ''}
     <div class="grp-chips">${eis.map(ei => chipHtml(plan, ei, item)).join('')}</div>
   </div>`;
@@ -1789,7 +1794,7 @@ function _folhaChipHtml() {
   const item = itensDoEquipamento(plan, eq).find(i => i.id === _folhaChip.itemId);
   return `<h2 class="folha-tit" id="folha-tit">TAG ${esc(eq.tag)} · ${esc(eq.tipo || '')}</h2>
     <div class="folha-sub">${esc(eq.recinto || '')}${eq.marca ? ' · ' + esc(eq.marca) : ''}</div>
-    ${item ? itemChecklistHtml(plan, eq, _folhaChip.ei, item, eq.respostas?.[item.id]) : ''}`;
+    ${item ? itemChecklistHtml(plan, eq, _folhaChip.ei, item, eq.respostas?.[item.id], true) + (infoDoItem(item).length ? infoListaHtml(item) : '') : ''}`;
 }
 function _atualizarFolhaChip(plan) {
   if (!_folhaChip || !_folha) return;
@@ -1803,16 +1808,43 @@ function _atualizarFolhaChip(plan) {
 // Folha inferior (balão em telas largas): Esc, toque fora e ✕ fecham; o foco
 // fica dentro enquanto aberta e volta para quem abriu.
 let _folha = null;   // { el, voltar, aoFechar }
-function abrirFolha(html, voltar, aoFechar) {
+function abrirFolha(html, voltar, aoFechar, ancora) {
   fecharFolha();
+  const balao = ancora && innerWidth > 768;
   const fundo = document.createElement('div');
-  fundo.className = 'folha-fundo';
-  fundo.innerHTML = `<div class="folha" role="dialog" aria-modal="true" aria-labelledby="folha-tit"><button type="button" class="folha-fechar" aria-label="Fechar" onclick="fecharFolha()">✕</button><div class="folha-corpo">${html}</div></div>`;
+  fundo.className = 'folha-fundo' + (balao ? ' balao-fundo' : '');
+  fundo.innerHTML = `<div class="folha${balao ? ' balao' : ''}" role="dialog" aria-modal="true" aria-labelledby="folha-tit"><button type="button" class="folha-fechar" aria-label="Fechar" onclick="fecharFolha()">✕</button><div class="folha-corpo">${html}</div></div>`;
   fundo.addEventListener('click', e => { if (e.target === fundo) fecharFolha(); });
   document.body.append(fundo);
+  if (balao) {
+    // Acima do item; sem espaço, abaixo da linha inteira (nunca sobre as respostas).
+    const f = fundo.firstElementChild, a = ancora.getBoundingClientRect(), linha = (ancora.closest('.pfi,.grp-item') || ancora).getBoundingClientRect();
+    const h = f.offsetHeight, w = f.offsetWidth;
+    f.style.left = Math.max(16, Math.min(a.right - w, innerWidth - w - 16)) + 'px';
+    f.style.top = (a.top - h - 8 >= 8 ? a.top - h - 8 : Math.min(linha.bottom + 8, innerHeight - h - 8)) + 'px';
+    // Rolar a página solta o balão do ⓘ: fecha (o evento da rolagem que
+    // trouxe o botão para a tela chega depois e não muda a posição).
+    const rolou = () => {
+      if (_folha?.el !== fundo) return removeEventListener('scroll', rolou);
+      if (Math.abs(ancora.getBoundingClientRect().top - a.top) > 4) { removeEventListener('scroll', rolou); fecharFolha(); }
+    };
+    addEventListener('scroll', rolou, { passive: true });
+  }
   _folha = { el: fundo, voltar, aoFechar };
   hidratarFotosDOM(fundo);
   fundo.querySelector('.folha-fechar').focus();
+}
+// Balão ⓘ do item: o que verificar, crítico e foto (infoDoItem, sempre escapado).
+const infoBotaoHtml = item => infoDoItem(item).length
+  ? `<button type="button" class="info-btn" aria-label="Detalhes: ${esc(item.item)}" aria-expanded="false" data-i="${esc(item.id)}" onclick="abrirInfo(this)">ⓘ</button>` : '';
+const infoListaHtml = item => `<ul class="info-lista">${infoDoItem(item).map(l => `<li>${esc(l)}</li>`).join('')}</ul>`;
+function abrirInfo(bt) {
+  if (bt.getAttribute('aria-expanded') === 'true') { fecharFolha(); return; }
+  const item = (_planoAtual()?.checklist?.modelo || []).find(i => i.id === bt.dataset.i);
+  if (!item) return;
+  bt.setAttribute('aria-expanded', 'true');
+  abrirFolha(`<h2 class="folha-tit" id="folha-tit">${esc(item.item)}</h2>${infoListaHtml(item)}`,
+    () => bt.isConnected ? bt : null, () => bt.setAttribute('aria-expanded', 'false'), bt);
 }
 function fecharFolha() {
   if (!_folha) return;

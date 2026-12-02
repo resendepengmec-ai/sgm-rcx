@@ -108,6 +108,40 @@ const sem = env => env.filter(b => Array.isArray(b.respostas));
   erros.push(...e1);
   await page.context().close();
 
+  console.log('── Balão ⓘ ──');
+  // O servidor já tira < e >; aqui o texto vai cru, para provar o escape da tela.
+  const comXss = F.plano();
+  comXss.checklist.modelo[0].info = '<img src=x onerror=window.__xss=1> ligar';
+  ({ page, erros: e1 } = await abrirPlano(b, comXss, { visao: 'grupo' }));
+  let bt = page.locator('.grp[data-aberto="1"] .info-btn').nth(2);
+  ok('ⓘ com rótulo do item e alvo ≥ 44 px', /^Detalhes: Cabo, plugue e tomada sem dano$/.test(await bt.getAttribute('aria-label')) &&
+    (await bt.boundingBox()).width >= 44 && (await bt.boundingBox()).height >= 44);
+  await bt.click();
+  ok('celular: folha inferior com o como verificar, crítico e foto', await page.isVisible('.folha:not(.balao)') &&
+    /Sem emenda, corte/.test(await page.textContent('.folha')) && /Item crítico: não conforme abre O.S./.test(await page.textContent('.folha')) && await bt.getAttribute('aria-expanded') === 'true');
+  await page.mouse.click(10, 10);
+  ok('toque fora fecha', !(await page.$('.folha')) && await bt.getAttribute('aria-expanded') === 'false');
+  await page.locator('.grp[data-aberto="1"] .info-btn').first().click();
+  ok('info com marcação aparece como texto', /<img src=x/.test(await page.textContent('.folha')) && !(await page.evaluate(() => window.__xss)));
+  await page.keyboard.press('Escape');
+  ok('Esc fecha e o foco volta ao ⓘ', await page.evaluate(() => document.activeElement?.classList.contains('info-btn')));
+  await page.click('.grp-visao button:has-text("Por equipamento")');
+  ok('visão por equipamento: ⓘ nos itens, sem o aviso repetido por nível', (await page.$$('#exec-card-0 .info-btn')).length > 0 && !/respondidos um a um/.test(await page.textContent('#exec-list')));
+  erros.push(...e1);
+  await page.context().close();
+  for (const width of [1024, 1440]) {
+    ({ page, erros: e1 } = await abrirPlano(b, F.plano(), { visao: 'grupo', viewport: { width, height: 900 } }));
+    bt = page.locator('.grp[data-aberto="1"] .info-btn').nth(1);
+    await bt.click();
+    const bal = await page.$('.folha.balao');
+    const caixa = bal && await bal.boundingBox(), chips = await page.locator('.grp[data-aberto="1"] .grp-item').nth(1).locator('.grp-chips').boundingBox();
+    ok(`${width}px: balão ancorado, dentro da tela, sem cobrir as respostas do item`, !!caixa && caixa.x >= 0 && caixa.x + caixa.width <= width &&
+      (caixa.y + caixa.height <= chips.y || caixa.y >= chips.y + chips.height));
+    await page.keyboard.press('Escape');
+    erros.push(...e1);
+    await page.context().close();
+  }
+
   console.log('── Plano com item de medição ──');
   const itens = C.normalizarItens([...F.itensDaPlanilha(), { familia: 'Água', nivel: 1, item: 'Temperatura da água', tipo: 'valor', unidade: '°C' }]);
   ({ page, erros: e1 } = await abrirPlano(b, F.plano(itens), { visao: 'grupo' }));
