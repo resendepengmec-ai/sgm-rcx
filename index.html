@@ -1187,6 +1187,10 @@ function _renderWLContent(el, wl) {
           ${isAdmin && e.role === 'admin_cliente' && atorRole === 'admin' ? `<button onclick="editFranquiaAdminCliente('${jsAttr(e.email)}','${jsAttr(e.cnpj||'')}')"
             style="padding:2px 8px;border-radius:4px;border:1px solid var(--border);background:none;color:var(--primary);font-size:10px;cursor:pointer;font-weight:600">
             ✏️ editar franquia
+          </button>
+          <button onclick="editChatAdminCliente('${jsAttr(e.email)}','${jsAttr(e.cnpj||'')}')"
+            style="padding:2px 8px;border-radius:4px;border:1px solid var(--border);background:none;color:var(--primary);font-size:10px;cursor:pointer;font-weight:600">
+            🤖 assistente
           </button>` : ''}
         </div>
       </div>
@@ -1429,6 +1433,25 @@ async function editFranquiaAdminCliente(email, cnpj) {
     showToast('✅ Franquia atualizada');
     await syncUsersFromBackend();
     renderAdminTab();
+  } catch(e) { showToast('Erro: ' + e.message); }
+}
+
+// Admin master: liga/desliga o assistente de um Admin Cliente e define a
+// cota mensal de perguntas (vazio = padrão do sistema).
+async function editChatAdminCliente(email, cnpj) {
+  let c;
+  try { c = await DB.getChatEmpresa(email, cnpj); } catch(e) { showToast('Erro: ' + e.message); return; }
+  if (!c.servidorLigado) showToast('Aviso: o assistente está desligado no servidor (CHAT_ENABLED).');
+  const lig = prompt(`Assistente de ${email}: digite 1 para ligar ou 0 para desligar.\nUso em ${c.mes}: ${c.uso.mensagens} de ${c.cotaMensal} mensagens (≈ US$ ${c.uso.custoEstimadoUSD}).`, c.habilitado ? '1' : '0');
+  if (lig === null) return;
+  if (lig.trim() !== '1' && lig.trim() !== '0') { showToast('Digite 1 ou 0'); return; }
+  const cota = prompt('Cota mensal de perguntas (vazio = padrão do sistema)', c.cotaPersonalizada ?? '');
+  if (cota === null) return;
+  const cotaInt = cota.trim() === '' ? null : Number(cota.trim());
+  if (cotaInt !== null && !(Number.isInteger(cotaInt) && cotaInt >= 0 && cotaInt <= 100000)) { showToast('Cota inválida (0 a 100000)'); return; }
+  try {
+    await DB.salvarChatEmpresa({ email, cnpj, habilitado: lig.trim() === '1', cotaMensal: cotaInt });
+    showToast('✅ Assistente atualizado');
   } catch(e) { showToast('Erro: ' + e.message); }
 }
 
@@ -2057,8 +2080,37 @@ function renderMinhaEmpresaTab(el) {
       Usados no cabeçalho dos PDFs dos seus contratos (logo, nome, endereço e CNPJ da sua empresa).
     </p>
     <div id="mye-box">Carregando…</div>
+    <div id="mye-chat" style="margin-top:20px"></div>
   `;
   loadMinhaEmpresaConfig();
+  carregarChatEmpresa(document.getElementById('mye-chat'));
+}
+
+// Assistente (IA) da empresa: o admin_cliente liga/desliga; o uso do mês é
+// só informativo. Se o servidor não tem o chat ligado, o bloco nem aparece.
+function carregarChatEmpresa(box) {
+  if (!box) return;
+  DB.getChatEmpresa().then(c => {
+    if (!c || !c.servidorLigado) { box.innerHTML = ''; return; }
+    box.innerHTML = `
+      <h3 style="font-size:15px;margin:0 0 8px">Assistente (IA)</h3>
+      <label style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer">
+        <input type="checkbox" id="mye-chat-on" ${c.habilitado ? 'checked' : ''} style="width:20px;height:20px" onchange="salvarChatMinhaEmpresa(this)">
+        <span>Mostrar o assistente na página inicial para os usuários dos meus contratos</span>
+      </label>
+      <p style="font-size:13px;color:var(--text-2);margin:6px 0 0;line-height:1.5">
+        Uso em ${esc(c.mes)}: ${Number(c.uso.mensagens)||0} de ${Number(c.cotaMensal)||0} mensagens (custo estimado ≈ US$ ${(Number(c.uso.custoEstimadoUSD)||0).toFixed(2)}).
+        Responde só com dados que cada usuário já vê nas telas.
+      </p>`;
+  }).catch(() => { box.innerHTML = ''; });
+}
+
+function salvarChatMinhaEmpresa(cb) {
+  cb.disabled = true;
+  DB.salvarChatEmpresa({ habilitado: cb.checked })
+    .then(() => showToast(cb.checked ? '✅ Assistente ligado' : 'Assistente desligado'))
+    .catch(e => { cb.checked = !cb.checked; showToast('Erro ao salvar: ' + e.message); })
+    .finally(() => { cb.disabled = false; });
 }
 
 function loadMinhaEmpresaConfig() {

@@ -1272,6 +1272,12 @@ const DB = {
   // — o admin master continua usando getConfig/saveConfig (global, de sempre).
   getMinhaEmpresa:    ()    => API.get('/config/minha-empresa'),
   saveMinhaEmpresa:   cfg   => API.post('/config/minha-empresa', { config:cfg }),
+  // Assistente (chat): config por empresa e conversa. Admin master informa
+  // email+cnpj da linha admin_cliente; admin_cliente vê a própria empresa.
+  getChatEmpresa:     (email, cnpj) => API.get('/chat/empresa' + (email ? '?' + new URLSearchParams({ email, cnpj: cnpj || '' }) : '')),
+  salvarChatEmpresa:  body  => API.patch('/chat/empresa', body),
+  getChatContexto:    ()    => API.get('/chat/contexto'),
+  enviarChatMensagem: body  => API.post('/chat/mensagem', body),
   getStats:           ()    => API.get('/stats'),
   ping:               ()    => API.get('/../ping').then(()=>true).catch(()=>false),
 
