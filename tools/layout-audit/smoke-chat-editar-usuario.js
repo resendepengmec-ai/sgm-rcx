@@ -10,7 +10,7 @@ const RAIZ = path.join(__dirname, '..', '..');
 const pw = require('playwright');
 const { responder, sessao } = require('./fixtures');
 const API = 'https://smm-backend-a8a4.onrender.com';
-let falhas = 0; const ok = (d, c) => { console.log(c ? '  ✓' : '  ✗', d); if (!c) falhas++; };
+let falhas = 0; let EMPRESA = {}; const ok = (d, c) => { console.log(c ? '  ✓' : '  ✗', d); if (!c) falhas++; };
 
 const AC = 'franquia.cliente.com.nome.longo@empresa-cliente-exemplo.com.br';
 const STAFF = 'paulo.vinicius.da.silva.resende.albuquerque@exemplo-de-dominio-longo.com.br';
@@ -36,7 +36,7 @@ async function abrir(b, role) {
       if (m !== 'GET') enviados.push({ m, p, body: JSON.parse(route.request().postData() || '{}') });
       if (p === '/users' && m === 'GET') return json(USERS);
       if (p === '/whitelist' && m === 'GET') return json(WL);
-      if (p === '/chat/empresa' && m === 'GET') return json({ habilitado: false, cotaMensal: 1500, cotaPersonalizada: null, mes: '2026-12', uso: { mensagens: 12, custoEstimadoUSD: 0.004 }, servidorLigado: true });
+      if (p === '/chat/empresa' && m === 'GET') return json({ habilitado: false, cotaMensal: 1500, cotaPersonalizada: null, mes: '2026-12', uso: { mensagens: 12, custoEstimadoUSD: 0.004 }, servidorLigado: true, contratos: ['1020'], ...EMPRESA });
       return responder(route, role);
     }
     if (new URL(u).hostname === '127.0.0.1') {
@@ -73,6 +73,7 @@ async function abrir(b, role) {
     await page.evaluate(e => editUser('u3', e), AC);
     await page.waitForSelector('#edit-ac-chat[data-carregado]');
     ok('Admin Cliente: liga a empresa e mostra o uso', (await page.textContent('#edit-ac-chat')).includes('12 de 1500'));
+    ok('Admin Cliente: mostra em quais contratos aparece', (await page.textContent('#edit-ac-chat')).includes('Aparece nos contratos: 1020'));
     await page.check('#edit-ac-chat-on');
     await page.fill('#edit-ac-chat-cota', '200');
     await page.click('#save-user-btn');
@@ -92,6 +93,22 @@ async function abrir(b, role) {
     await page.click('#save-user-btn');
     await page.waitForFunction(() => !document.getElementById('save-user-btn'));
     ok('salvar sem mexer mantém chat:true', enviados.find(x => x.p === '/whitelist')?.body.chat === true);
+    // Minha Empresa: o bloco do assistente nunca some em silêncio.
+    const minhaEmpresa = async () => page.evaluate(async () => {
+      let d = document.getElementById('t-mye'); if (!d) { d = document.createElement('div'); d.id = 't-mye'; document.body.appendChild(d); }
+      renderMinhaEmpresaTab(d);
+      for (let i = 0; i < 50 && /Carregando/.test(document.getElementById('mye-chat').textContent); i++) await new Promise(r => setTimeout(r, 50));
+      return document.getElementById('mye-chat').textContent;
+    });
+    let t = await minhaEmpresa();
+    ok('Minha Empresa: botão "Liberar o assistente" visível', t.includes('Liberar o assistente') && !!(await page.$('#mye-chat-on')));
+    EMPRESA = { contratos: [] };
+    t = await minhaEmpresa();
+    ok('Minha Empresa: sem contrato vinculado → aviso', t.includes('ainda não tem contrato vinculado'));
+    EMPRESA = { servidorLigado: false };
+    t = await minhaEmpresa();
+    ok('Minha Empresa: servidor desligado → aviso (não some)', t.includes('desligado no sistema'));
+    EMPRESA = {};
     ok('sem erros de página', !erros.length || (console.log(erros), false));
   }
   await b.close();

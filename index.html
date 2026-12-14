@@ -1694,6 +1694,14 @@ function _secaoChatEmpresaHtml() {
       <div id="edit-ac-chat" style="padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;color:#64748b">Carregando…</div>
     </div>`;
 }
+// Onde o assistente aparece quando a empresa está liberada. Lista vazia é o
+// motivo mais comum de "liberei e não apareceu".
+function _textoContratosChat(contratos) {
+  const l = Array.isArray(contratos) ? contratos : [];
+  return l.length
+    ? `Aparece nos contratos: ${l.map(esc).join(', ')}.`
+    : '<strong style="color:#b45309">Esta empresa ainda não tem contrato vinculado — o assistente só aparece nos contratos da empresa.</strong>';
+}
 function _carregarChatEmpresaNoModal(email, cnpj) {
   const box = document.getElementById('edit-ac-chat');
   if (!box) return;
@@ -1711,7 +1719,8 @@ function _carregarChatEmpresaNoModal(email, cnpj) {
           style="width:130px;padding:6px;border:1px solid #e2e8f0;border-radius:6px;font-size:13px">
       </div>
       <div style="margin-top:6px">Uso em ${esc(c.mes)}: ${Number(c.uso?.mensagens)||0} de ${Number(c.cotaMensal)||0} mensagens (≈ US$ ${(Number(c.uso?.custoEstimadoUSD)||0).toFixed(2)}).
-        ${c.servidorLigado ? '' : '<br><strong style="color:#b45309">O assistente está desligado no servidor.</strong>'}</div>`;
+        ${c.servidorLigado ? '' : '<br><strong style="color:#b45309">O assistente está desligado no servidor.</strong>'}</div>
+      <div style="margin-top:6px">${_textoContratosChat(c.contratos)}</div>`;
     box.setAttribute('data-carregado', '1');
   }).catch(e => { box.textContent = 'Não foi possível carregar o assistente: ' + e.message; });
 }
@@ -2155,22 +2164,28 @@ function renderMinhaEmpresaTab(el) {
 }
 
 // Assistente (IA) da empresa: o admin_cliente liga/desliga; o uso do mês é
-// só informativo. Se o servidor não tem o chat ligado, o bloco nem aparece.
+// só informativo. O bloco sempre aparece: servidor desligado ou erro viram
+// aviso (antes sumia em silêncio e ninguém achava onde liberar).
 function carregarChatEmpresa(box) {
   if (!box) return;
+  const titulo = '<h3 style="font-size:15px;margin:0 0 8px">Assistente (IA)</h3>';
+  const aviso = t => `${titulo}<p style="font-size:13px;color:var(--text-2);margin:0;line-height:1.5">${t}</p>`;
+  box.innerHTML = aviso('Carregando…');
   DB.getChatEmpresa().then(c => {
-    if (!c || !c.servidorLigado) { box.innerHTML = ''; return; }
+    if (!c) { box.innerHTML = aviso('Não foi possível carregar o assistente.'); return; }
+    if (!c.servidorLigado) { box.innerHTML = aviso('O assistente está desligado no sistema no momento. Fale com o administrador do SGM.'); return; }
     box.innerHTML = `
-      <h3 style="font-size:15px;margin:0 0 8px">Assistente (IA)</h3>
+      ${titulo}
       <label style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer">
         <input type="checkbox" id="mye-chat-on" ${c.habilitado ? 'checked' : ''} style="width:20px;height:20px" onchange="salvarChatMinhaEmpresa(this)">
-        <span>Mostrar o assistente na página inicial para os usuários dos meus contratos</span>
+        <span>Liberar o assistente de IA na página inicial para os usuários dos meus contratos</span>
       </label>
       <p style="font-size:13px;color:var(--text-2);margin:6px 0 0;line-height:1.5">
         Uso em ${esc(c.mes)}: ${Number(c.uso.mensagens)||0} de ${Number(c.cotaMensal)||0} mensagens (custo estimado ≈ US$ ${(Number(c.uso.custoEstimadoUSD)||0).toFixed(2)}).
         Responde só com dados que cada usuário já vê nas telas.
-      </p>`;
-  }).catch(() => { box.innerHTML = ''; });
+      </p>
+      <p style="font-size:13px;margin:6px 0 0;line-height:1.5">${_textoContratosChat(c.contratos)}</p>`;
+  }).catch(e => { box.innerHTML = aviso('Não foi possível carregar o assistente: ' + esc(e.message)); });
 }
 
 function salvarChatMinhaEmpresa(cb) {
