@@ -17,9 +17,12 @@ const STAFF = 'paulo.vinicius.da.silva.resende.albuquerque@exemplo-de-dominio-lo
 const USERS = [
   { id: 'u1', name: 'Técnico Teste', email: STAFF, role: 'tecnico', active: true, contract: '1020' },
   { id: 'u3', name: 'Cliente Teste', email: AC, role: 'admin_cliente', active: true },
+  { id: 1, name: 'Master', email: 'auditoria@exemplo.com.br', role: 'admin', active: true },
 ];
 const WL = [
   { email: STAFF, role: 'tecnico', name: 'Técnico Teste', contract: '1020', chat_bloqueado: null },
+  // Linha antiga da whitelist com o e-mail do master: não pode restringir nada.
+  { email: 'auditoria@exemplo.com.br', role: 'diretor', name: 'Master', contract: '1020' },
   { email: AC, name: 'Cliente Teste', role: 'admin_cliente', contract: '1020', cnpj: '12.345.678/0001-90', franquia_fotos_mes: 300, limite_contratos: 5, plano: 'premium' },
 ];
 
@@ -81,6 +84,15 @@ async function abrir(b, role) {
     const pt = enviados.find(x => x.p === '/chat/empresa');
     ok('salvar manda PATCH /chat/empresa com empresa, habilitado e cota', pt && pt.m === 'PATCH' && pt.body.email === AC
       && pt.body.cnpj === '12.345.678/0001-90' && pt.body.habilitado === true && pt.body.cotaMensal === 200);
+    // Próprio perfil do master: sem seletor de contratos, salvar não toca a whitelist.
+    const antes = enviados.length;
+    await page.evaluate(() => editUser(1, 'auditoria@exemplo.com.br'));
+    await page.waitForSelector('#save-user-btn');
+    ok('master: aviso "todos os contratos", sem seletor', !!(await page.$('#edit-admin-todos'))
+      && (await page.locator('button[data-num]').count()) === 0 && (await page.locator('button[data-mod]').count()) === 0);
+    await page.click('#save-user-btn');
+    await page.waitForFunction(() => !document.getElementById('save-user-btn'));
+    ok('master: salvar não manda POST /whitelist', !enviados.slice(antes).some(x => x.p === '/whitelist'));
     ok('sem erros de página', !erros.length || (console.log(erros), false));
   }
   console.log('── admin_cliente ──');

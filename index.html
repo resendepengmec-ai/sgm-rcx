@@ -1745,7 +1745,9 @@ async function editUser(userId, email) {
   if (!_wlAllContracts.length) {
     try { _wlAllContracts = await DB.getContratos(); } catch(e) {}
   }
-  const current = wlEntry?.contract ? String(wlEntry.contract).split(',').map(s=>s.trim()).filter(Boolean) : [];
+  // Admin master: nunca tem escopo de contrato (trava rígida no servidor);
+  // uma linha antiga da whitelist com o mesmo e-mail não conta.
+  const current = acct.role !== 'admin' && wlEntry?.contract ? String(wlEntry.contract).split(',').map(s=>s.trim()).filter(Boolean) : [];
   const isSelf = acct.id === getCurrentUser()?.id;
 
   const modal = document.createElement('div');
@@ -1790,7 +1792,13 @@ async function editUser(userId, email) {
       </div>
       <div id="edit-ac-empresa-fields">${_renderCamposFranquiaAdminCliente(empresasDoEmail[0])}</div>
       ${_secaoChatEmpresaHtml()}
-      ` : acct.role === 'admin_cliente' ? _renderCamposFranquiaAdminCliente(wlEntry) + _secaoChatEmpresaHtml() : `
+      ` : acct.role === 'admin_cliente' ? _renderCamposFranquiaAdminCliente(wlEntry) + _secaoChatEmpresaHtml()
+        : acct.role === 'admin' ? `
+      <div class="field" style="margin-bottom:16px">
+        <div id="edit-admin-todos" style="padding:10px;border:1px solid #bbf7d0;border-radius:8px;background:#f0fdf4;font-size:13px;color:#15803d">
+          Administrador geral: acesso a <strong>todos os contratos, módulos e ao assistente</strong>, sempre. Não há o que restringir aqui.
+        </div>
+      </div>` : `
       <div class="field" style="margin-bottom:16px">
         <label style="font-size:12px;font-weight:600;color:#334155;display:block;margin-bottom:4px">Contratos autorizados <span style="color:#dc2626">*</span></label>
         <div id="edit-contracts-picker" style="display:flex;flex-wrap:wrap;gap:6px;padding:10px;border:1px solid #e2e8f0;border-radius:8px;min-height:40px">
@@ -1906,7 +1914,11 @@ async function editUser(userId, email) {
       // reescrito por aqui — só os demais papéis passam pela whitelist.
       // selected vazio preserva o que já era (null = irrestrito legado,
       // nunca reescrito como "" por omissão).
-      if (newRole !== 'admin_cliente') {
+      // Admin master: nada a gravar na whitelist (o servidor recusa o papel
+      // 'admin' ali e o master é irrestrito de qualquer jeito).
+      if (newRole === 'admin') {
+        // só papel/status, acima
+      } else if (newRole !== 'admin_cliente') {
         // modulos: null quando marcou tudo (= sem restrição extra, e
         // assim um módulo novo que o papel ganhar no futuro chega
         // automaticamente); array quando é de fato um subconjunto;
