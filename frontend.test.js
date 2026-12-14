@@ -117,6 +117,12 @@ console.log('\n── 4. Bibliotecas auto-hospedadas ──');
   const comCdn = htmls.filter(f =>
     /cdnjs\.cloudflare|unpkg\.com|jsdelivr/.test(fs.readFileSync(path.join(RAIZ, f), 'utf8')));
   checar('nenhuma página carrega script de CDN', comCdn.length === 0, comCdn.join(', '));
+  // Assistente: arquivo local, sem CDN nem fetch direto (só via DB/api-client),
+  // e carregado SÓ pela página inicial.
+  const chat = fs.readFileSync(path.join(RAIZ, 'chat.js'), 'utf8');
+  checar('chat.js sem CDN e sem fetch/URL externa', !/https?:\/\/|\bfetch\(/.test(chat));
+  const comChat = htmls.filter(f => /<script[^>]+src="chat\.js/.test(fs.readFileSync(path.join(RAIZ, f), 'utf8')));
+  checar('chat.js referenciado só pela index.html', JSON.stringify(comChat) === '["index.html"]', comChat.join(', '));
 }
 
 // ── 5. Layout: viewport, cache do CSS, cabeçalho e cards ──────────
