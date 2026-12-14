@@ -163,6 +163,8 @@ async function responder(route, role) {
   const json = (data, extra) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data, ...extra }) });
   if (p === '/auth/me') return json({ role, contract: role === 'admin' ? '' : CONTRATO_LONGO + ',1020', active: true, modulosDoPlano: null, modulosPermitidos: null, name: NOME_LONGO, email: 'auditoria@exemplo.com.br' });
   if (p === '/auth/config/public') return json({});
+  // Assistente: desligado por padrão (os smokes do chat sobrescrevem).
+  if (p === '/chat/contexto') return json({ habilitado: false, contratos: [], sugestoes: [] });
   if (req.method() !== 'GET') return json({});
   if (COLECOES[p]) return json(COLECOES[p], { pagination: { nextOffset: null } });
   if (p.startsWith('/arquivos/')) return route.fulfill({ status: 404, body: '' });

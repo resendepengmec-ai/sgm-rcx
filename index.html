@@ -330,7 +330,8 @@ html{scroll-padding-top:5.5rem;scroll-padding-bottom:3.5rem;}
 </div>
 
 <script src="config.js"></script>
-<script src="api-client.js?v=20261202.1"></script>
+<script src="api-client.js?v=20261214.1"></script>
+<script src="chat.js?v=20261214.1"></script>
 <script>
 
 // ── V31: e-mail dentro de string JS em atributo onclick ───────────
@@ -583,6 +584,8 @@ function renderDashboard(user) {
 
       <div id="admin-panel"></div>
     </div>`;
+  // Assistente: só na página inicial, só se o servidor e a empresa ligaram.
+  if (typeof SGMChat !== 'undefined') SGMChat.iniciar(user);
 }
 
 // Bug corrigido aqui: os números dos cards do dashboard (chamados abertos,
@@ -2315,7 +2318,8 @@ if (_user) {
         // GET /auth/me devolve) — sem este check, o seletor só apareceria
         // na 1ª renderização se ALGUM dos campos acima também tivesse
         // mudado, o que no login normal nunca é o caso.
-        || (fresh.empresasDisponiveis || []).length !== (_user.empresasDisponiveis || []).length)) {
+        || (fresh.empresasDisponiveis || []).length !== (_user.empresasDisponiveis || []).length
+        || !!fresh.chatHabilitado !== !!_user.chatHabilitado)) {
       renderDashboard(fresh);
     }
     _refreshDashboardTiles(fresh || _user);

@@ -887,7 +887,8 @@ async function refreshCurrentUser() {
     if (fresh && _currentUser) {
       _currentUser = { ..._currentUser, role: fresh.role, contract: fresh.contract, active: fresh.active,
         modulosDoPlano: fresh.modulosDoPlano, modulosPermitidos: fresh.modulosPermitidos,
-        empresaAtivaCnpj: fresh.empresaAtivaCnpj || '', empresasDisponiveis: fresh.empresasDisponiveis || [] };
+        empresaAtivaCnpj: fresh.empresaAtivaCnpj || '', empresasDisponiveis: fresh.empresasDisponiveis || [],
+        chatHabilitado: !!fresh.chatHabilitado };
     }
     return _currentUser;
   } catch(e) {
@@ -918,11 +919,11 @@ async function trocarEmpresa(cnpj) {
 const CACHES_DE_SESSAO = [
   'smm_contracts', 'chamados_list', 'registro_records', 'prev_plans',
   'orcamento_quotes', 'smm_movimentacoes', 'smm_ordens_servico',
-  'smm_users_cache', 'smm_whitelist_cache',
+  'smm_users_cache', 'smm_whitelist_cache', 'sgm_chat_contrato',
 ];
 function limparCachesLocais() {
   _cacheMemoria.clear();
-  CACHES_DE_SESSAO.forEach(k => { try { localStorage.removeItem(k); } catch(e) {} });
+  CACHES_DE_SESSAO.forEach(k => { try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch(e) {} });
   try {
     Object.keys(localStorage)
       .filter(k => k.endsWith('_settings') || k.startsWith('smm_cache_'))
