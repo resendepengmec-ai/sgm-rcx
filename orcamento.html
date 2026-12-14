@@ -2350,7 +2350,22 @@ async function renderIndicadores() {
   const emAbertoQtd = ['pending', 'sent', 'approved', 'approved_partial', 'executed_partial']
     .reduce((s, st) => s + (d.porStatus[st] || 0), 0);
 
+  // Sem permissão de preço o servidor não manda nada em R$: só contagens.
+  const temValor = d.valorEmAberto !== undefined;
   conteudo.innerHTML = `
+    ${!temValor ? `
+    <div class="ind-grid ind-row-2" style="margin-bottom:14px">
+      <div class="kpi" style="--accent:#eab308">
+        <div class="kpi-label">Em aberto</div>
+        <div class="kpi-val">${emAbertoQtd}</div>
+        <div class="kpi-sub">orçamento(s)</div>
+      </div>
+      <div class="kpi" style="--accent:#64748b">
+        <div class="kpi-label">Taxa de conversão</div>
+        <div class="kpi-val">${pct(d.taxaConversaoQtd)}</div>
+        <div class="kpi-sub">em quantidade</div>
+      </div>
+    </div>` : `
     <div class="ind-grid ind-row-4" style="margin-bottom:14px">
       <div class="kpi" style="--accent:#eab308">
         <div class="kpi-label">Em aberto</div>
@@ -2370,7 +2385,7 @@ async function renderIndicadores() {
         <div class="kpi-val">${pct(d.taxaConversaoValor)}</div>
         <div class="kpi-sub">${pct(d.taxaConversaoQtd)} em quantidade</div>
       </div>
-    </div>
+    </div>`}
     ${temCusto ? `
     <div class="ind-grid ind-row-3" style="margin-bottom:14px">
       <div class="kpi" style="--accent:#7c3aed">
@@ -2390,31 +2405,33 @@ async function renderIndicadores() {
     </div>` : ''}
     <div class="ind-grid ind-row-2" style="margin-bottom:14px">
       <div class="chart-card">
-        <div class="chart-title">Valor por status</div>
+        <div class="chart-title">Orçamentos por status</div>
         <div class="chart-wrap"><canvas id="ind-chart-status"></canvas></div>
       </div>
+      ${temValor ? `
       <div class="chart-card">
         <div class="chart-title">Evolução mensal — executado × ainda não executado</div>
         <div class="chart-wrap"><canvas id="ind-chart-evolucao"></canvas></div>
-      </div>
+      </div>` : ''}
     </div>
     ${temCusto && d.margemPorServico.length ? `
     <div class="chart-card" style="margin-bottom:14px">
       <div class="chart-title">Margem líquida por serviço (10 piores)</div>
       <div class="chart-wrap"><canvas id="ind-chart-margem-servico"></canvas></div>
     </div>` : ''}
+    ${temValor ? `
     <div class="chart-card">
       <div class="chart-title">Por estabelecimento</div>
       <table class="ind-table">
         <thead><tr><th>Estabelecimento</th><th>Valor total</th></tr></thead>
         <tbody>${(d.porEstabelecimento || []).map(e => `<tr><td>${esc(e.estabelecimento)}</td><td>${moeda(e.valorTotal)}</td></tr>`).join('')}</tbody>
       </table>
-    </div>
+    </div>` : ''}
   `;
 
   requestAnimationFrame(() => {
     renderIndStatusChart(d.porStatus);
-    renderIndEvolucaoChart(d.porMes || []);
+    if (temValor) renderIndEvolucaoChart(d.porMes || []);
     if (temCusto && d.margemPorServico.length) renderIndMargemServicoChart(d.margemPorServico);
   });
 }
