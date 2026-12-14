@@ -1668,6 +1668,52 @@ function _onChangeEditAcEmpresa(selectEl) {
   const entry = _editAcEmpresasDoEmail.find(e => e.cnpj === selectEl.value);
   const container = document.getElementById('edit-ac-empresa-fields');
   if (container) container.innerHTML = _renderCamposFranquiaAdminCliente(entry);
+  if (entry && typeof _carregarChatEmpresaNoModal === 'function') _carregarChatEmpresaNoModal(entry.email, entry.cnpj || '');
+}
+
+// ── Ferramenta de CHAT BOT (assistente de IA) no Editar usuário ──
+// Equipe: liga/desliga o assistente para a pessoa (padrão: liberado, segue
+// a empresa — mesma lógica de "tudo marcado" dos módulos).
+function _renderChatPicker(sel) {
+  const rotulo = 'Assistente de IA (chat)';
+  return `<div style="display:flex;flex-wrap:wrap;gap:6px;padding:10px;border:1px solid #e2e8f0;border-radius:8px">
+      <button type="button" data-chat="1" data-sel="${sel?'1':'0'}" aria-pressed="${sel}"
+        onclick="var s=this.dataset.sel==='1'?'0':'1';this.dataset.sel=s;this.setAttribute('aria-pressed',s==='1');this.style.background=s==='1'?'#ede9fe':'#fff';this.style.borderColor=s==='1'?'#7c3aed':'#e2e8f0';this.style.color=s==='1'?'#5b21b6':'#334155';this.textContent=(s==='1'?'✓ ':'')+'${rotulo}'"
+        style="min-height:44px;padding:6px 12px;border-radius:99px;border:1px solid ${sel?'#7c3aed':'#e2e8f0'};background:${sel?'#ede9fe':'#fff'};color:${sel?'#5b21b6':'#334155'};font-size:12px;font-weight:600;cursor:pointer">
+        ${sel?'✓ ':''}${rotulo}
+      </button>
+    </div>
+    <div style="font-size:11px;color:#64748b;margin-top:4px">Responde perguntas sobre os contratos desta pessoa, só com o que ela já vê nas telas. Só aparece se o assistente estiver ligado para a empresa.</div>`;
+}
+// Admin Cliente (editado pelo admin master): liga o assistente para a
+// empresa e define a cota. Preenchido depois de abrir (GET /chat/empresa).
+function _secaoChatEmpresaHtml() {
+  if (getCurrentUser()?.role !== 'admin') return '';
+  return `<div class="field" style="margin-bottom:16px">
+      <label style="font-size:12px;font-weight:600;color:#334155;display:block;margin-bottom:4px">Ferramenta de CHAT BOT</label>
+      <div id="edit-ac-chat" style="padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;color:#64748b">Carregando…</div>
+    </div>`;
+}
+function _carregarChatEmpresaNoModal(email, cnpj) {
+  const box = document.getElementById('edit-ac-chat');
+  if (!box) return;
+  box.removeAttribute('data-carregado');
+  box.textContent = 'Carregando…';
+  DB.getChatEmpresa(email, cnpj).then(c => {
+    box.innerHTML = `
+      <label style="display:flex;align-items:center;gap:8px;min-height:36px;cursor:pointer;color:#334155;font-size:13px">
+        <input type="checkbox" id="edit-ac-chat-on" ${c.habilitado ? 'checked' : ''} style="width:18px;height:18px">
+        Liberar o assistente de IA para esta empresa
+      </label>
+      <div style="display:flex;align-items:center;gap:8px;margin-top:6px">
+        <label for="edit-ac-chat-cota" style="font-size:12px;color:#334155">Cota mensal de perguntas</label>
+        <input type="number" id="edit-ac-chat-cota" min="0" max="100000" step="1" value="${c.cotaPersonalizada ?? ''}" placeholder="${Number(c.cotaMensal)||0} (padrão)"
+          style="width:130px;padding:6px;border:1px solid #e2e8f0;border-radius:6px;font-size:13px">
+      </div>
+      <div style="margin-top:6px">Uso em ${esc(c.mes)}: ${Number(c.uso?.mensagens)||0} de ${Number(c.cotaMensal)||0} mensagens (≈ US$ ${(Number(c.uso?.custoEstimadoUSD)||0).toFixed(2)}).
+        ${c.servidorLigado ? '' : '<br><strong style="color:#b45309">O assistente está desligado no servidor.</strong>'}</div>`;
+    box.setAttribute('data-carregado', '1');
+  }).catch(e => { box.textContent = 'Não foi possível carregar o assistente: ' + e.message; });
 }
 
 async function editUser(userId, email) {
@@ -1734,7 +1780,8 @@ async function editUser(userId, email) {
         <div style="font-size:11px;color:#64748b;margin-top:4px">Este e-mail é Admin Cliente de ${empresasDoEmail.length} empresas — escolha qual editar.</div>
       </div>
       <div id="edit-ac-empresa-fields">${_renderCamposFranquiaAdminCliente(empresasDoEmail[0])}</div>
-      ` : acct.role === 'admin_cliente' ? _renderCamposFranquiaAdminCliente(wlEntry) : `
+      ${_secaoChatEmpresaHtml()}
+      ` : acct.role === 'admin_cliente' ? _renderCamposFranquiaAdminCliente(wlEntry) + _secaoChatEmpresaHtml() : `
       <div class="field" style="margin-bottom:16px">
         <label style="font-size:12px;font-weight:600;color:#334155;display:block;margin-bottom:4px">Contratos autorizados <span style="color:#dc2626">*</span></label>
         <div id="edit-contracts-picker" style="display:flex;flex-wrap:wrap;gap:6px;padding:10px;border:1px solid #e2e8f0;border-radius:8px;min-height:40px">
@@ -1755,6 +1802,10 @@ async function editUser(userId, email) {
       <div class="field" style="margin-bottom:16px">
         <label style="font-size:12px;font-weight:600;color:#334155;display:block;margin-bottom:4px">Módulos permitidos</label>
         <div id="edit-modulos-picker">${_renderModulosPicker(acct.role, wlEntry?.modulos)}</div>
+      </div>
+      <div class="field" style="margin-bottom:16px">
+        <label style="font-size:12px;font-weight:600;color:#334155;display:block;margin-bottom:4px">Ferramenta de CHAT BOT</label>
+        ${_renderChatPicker(!wlEntry?.chat_bloqueado)}
       </div>`}
 
       <div style="display:flex;gap:8px;justify-content:flex-end">
@@ -1770,6 +1821,7 @@ async function editUser(userId, email) {
     </div>
   `;
   document.body.appendChild(modal);
+  if (acct.role === 'admin_cliente') _carregarChatEmpresaNoModal(acct.email, multiEmpresa ? empresasDoEmail[0]?.cnpj : (wlEntry?.cnpj || ''));
   modal.querySelector('#save-user-btn').onclick = async () => {
     const btn = modal.querySelector('#save-user-btn');
     const newRole   = modal.querySelector('#edit-user-role').value;
@@ -1795,6 +1847,18 @@ async function editUser(userId, email) {
     const papelTemPicker = newRole !== 'admin' && newRole !== 'admin_cliente';
     const modulosSelecionados = [...modal.querySelectorAll('button[data-mod][data-sel="1"]')].map(b => b.dataset.mod);
     const modulosUniverso = ROLES[newRole]?.modules || [];
+    const chatSel = modal.querySelector('button[data-chat]')?.dataset.sel === '1';
+    const chatBox = modal.querySelector('#edit-ac-chat[data-carregado]');
+    let chatEmpresa = null;
+    if (chatBox) {
+      const cotaTxt = modal.querySelector('#edit-ac-chat-cota').value.trim();
+      const cota = cotaTxt === '' ? null : Number(cotaTxt);
+      if (cota !== null && !(Number.isInteger(cota) && cota >= 0 && cota <= 100000)) {
+        showToast('Cota mensal do assistente inválida (0 a 100000, ou vazio para o padrão)');
+        return;
+      }
+      chatEmpresa = { habilitado: modal.querySelector('#edit-ac-chat-on').checked, cotaMensal: cota };
+    }
     if (papelTemPicker && !modulosSelecionados.length) {
       showToast('Pelo menos 1 módulo precisa ficar marcado — ou deixe todos marcados pra não restringir.');
       return;
@@ -1840,7 +1904,7 @@ async function editUser(userId, email) {
         // omitido (preserva o que já havia) quando o papel nem tem grade
         // (ex.: virou 'admin' por aqui — caso raro, resolvido à parte).
         const extra = papelTemPicker
-          ? { modulos: modulosSelecionados.length === modulosUniverso.length ? null : modulosSelecionados }
+          ? { modulos: modulosSelecionados.length === modulosUniverso.length ? null : modulosSelecionados, chat: chatSel }
           : undefined;
         tasks.push(DB.addWhitelist(acct.email, newRole, acct.name||'', selected.length ? selected.join(',') : null, extra));
       } else {
@@ -1859,6 +1923,7 @@ async function editUser(userId, email) {
           expiresAt: novoExpiresAt,
           cnpj: cnpjSelecionado,
         }));
+        if (chatEmpresa) tasks.push(DB.salvarChatEmpresa({ email: acct.email, cnpj: cnpjSelecionado, ...chatEmpresa }));
       }
       await Promise.all(tasks);
       showToast('✅ Usuário atualizado');
