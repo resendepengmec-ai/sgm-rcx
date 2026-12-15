@@ -514,6 +514,7 @@ async function iniciarPatrimonio() {
     preencherContratosHistorico();
     document.getElementById('auth-overlay').style.display = 'none';
     renderList();
+    abrirRelatorioDaUrl();
   } catch (e) {
     // Não apresentamos dados locais como se fossem atuais. A API é a fonte
     // de verdade para patrimônio, e uma falha de conexão deve ficar clara.
@@ -523,6 +524,43 @@ async function iniciarPatrimonio() {
     renderList();
     showToast('Não foi possível sincronizar patrimônio: ' + e.message, 7000);
   }
+}
+
+// Link do assistente (chat): abre o relatório de movimentações já filtrado
+// (?contrato=&de=&ate=&tipos=&estab=). Só PREENCHE filtros, com valores
+// validados contra o que a página já tem; o resto é ignorado. Sem nenhum
+// desses filtros (ex.: só ?contrato=) a página abre normalmente.
+const TIPOS_REL_URL = ['instalar', 'desmontar', 'baixar', 'adicionar'];
+function dataDaUrl(v) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || ''));
+  if (!m) return '';
+  const d = new Date(+m[1], +m[2] - 1, +m[3]);
+  return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? m[0] : '';
+}
+function filtrosRelDaUrl(busca) {
+  const q = new URLSearchParams(busca || '');
+  const f = {
+    contrato: String(q.get('contrato') || '').slice(0, 60), de: dataDaUrl(q.get('de')), ate: dataDaUrl(q.get('ate')),
+    tipos: String(q.get('tipos') || '').split(',').filter(t => TIPOS_REL_URL.includes(t)),
+    estab: String(q.get('estab') || '').trim().slice(0, 120),
+  };
+  return f.de || f.ate || f.tipos.length || f.estab ? f : null;
+}
+function abrirRelatorioDaUrl(busca = location.search) {
+  const f = filtrosRelDaUrl(busca);
+  if (!f) return;
+  if (f.de) document.getElementById('rel-de').value = f.de;
+  if (f.ate) document.getElementById('rel-ate').value = f.ate;
+  setMovTab('relatorio');   // monta a lista de contratos (só os que o usuário já tem)
+  const sel = document.getElementById('rel-contrato');
+  if (f.contrato && [...sel.options].some(o => o.value === f.contrato)) { sel.value = f.contrato; atualizarFiltroEstabelecimentoRel(); }
+  if (f.tipos.length) document.querySelectorAll('.rel-tipo').forEach(c => { c.checked = f.tipos.includes(c.value); });
+  if (f.estab && sel.value) {
+    const chave = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const nome = estabelecimentosDoContratoRel(sel.value).find(n => chave(n) === chave(f.estab));
+    if (nome) { relEstabelecimentos.add(nome); renderEstabelecimentosRel(); }
+  }
+  previewRelMov();
 }
 
 function showToast(msg, dur=2500) {
