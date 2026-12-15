@@ -1279,6 +1279,11 @@ const DB = {
   salvarChatEmpresa:  body  => API.patch('/chat/empresa', body),
   getChatContexto:    ()    => API.get('/chat/contexto'),
   enviarChatMensagem: body  => API.post('/chat/mensagem', body),
+  // Curadoria de termos que o assistente não achou (admin da empresa).
+  getChatTermos:      (email, cnpj) => API.get('/chat/termos' + (email ? '?' + new URLSearchParams({ email, cnpj: cnpj || '' }) : '')),
+  salvarChatSinonimo: body  => API.post('/chat/sinonimos', body),
+  removerChatSinonimo: body => API.post('/chat/sinonimos/remover', body),
+  ignorarChatTermo:   body  => API.post('/chat/termos/ignorar', body),
   getStats:           ()    => API.get('/stats'),
   ping:               ()    => API.get('/../ping').then(()=>true).catch(()=>false),
 

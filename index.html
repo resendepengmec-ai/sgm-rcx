@@ -2188,9 +2188,11 @@ function renderMinhaEmpresaTab(el) {
     </p>
     <div id="mye-box">Carregando…</div>
     <div id="mye-chat" style="margin-top:20px"></div>
+    <div id="mye-chat-termos" style="margin-top:20px"></div>
   `;
   loadMinhaEmpresaConfig();
   carregarChatEmpresa(document.getElementById('mye-chat'));
+  carregarTermosChat(document.getElementById('mye-chat-termos'));
 }
 
 // Assistente (IA) da empresa: o admin_cliente liga/desliga; o uso do mês é
@@ -2216,6 +2218,58 @@ function carregarChatEmpresa(box) {
       </p>
       <p style="font-size:13px;margin:6px 0 0;line-height:1.5">${_textoContratosChat(c.contratos)}</p>`;
   }).catch(e => { box.innerHTML = aviso('Não foi possível carregar o assistente: ' + esc(e.message)); });
+}
+
+// Termos que o assistente não achou nos contratos da empresa: o admin liga
+// cada um a um valor que já existe no contrato (vira sinônimo) ou ignora.
+// Texto vem dos usuários: sempre com esc(); ações por índice, sem inline.
+const _CAMPO_TERMO_CHAT = { estabelecimento: 'Estabelecimento', familia: 'Tipo de equipamento', tipo: 'Tipo de equipamento', status: 'Situação' };
+function carregarTermosChat(box, dados) {
+  if (!box) return;
+  const titulo = '<h3 style="font-size:15px;margin:0 0 8px">Termos não encontrados pelo assistente</h3>';
+  const p = t => `<p style="font-size:13px;color:var(--text-2);margin:0 0 8px;line-height:1.5">${t}</p>`;
+  if (!dados) {
+    box.innerHTML = titulo + p('Carregando…');
+    DB.getChatTermos().then(d => carregarTermosChat(box, d)).catch(e => { box.innerHTML = titulo + p('Não foi possível carregar: ' + esc(e.message)); });
+    return;
+  }
+  const termos = dados.termos || [], sins = dados.sinonimos || [];
+  const linhaTermo = (t, i) => {
+    const opts = (dados.alvos?.[t.contrato + '|' + t.campo] || []).map(o => `<option value="${esc(o.id)}">${esc(o.rotulo)}</option>`).join('');
+    return `<div style="border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:8px">
+      <div style="font-size:14px;overflow-wrap:anywhere"><strong>${esc(t.termo)}</strong>
+        <span style="color:var(--text-2);font-size:13px"> — ${esc(_CAMPO_TERMO_CHAT[t.campo] || t.campo)}, contrato ${esc(t.contrato)}, ${Number(t.ocorrencias) || 0}×</span></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center">
+        <select data-termo-alvo="${i}" aria-label="Adicionar ${esc(t.termo)} como sinônimo de" style="min-height:44px;flex:1 1 200px;max-width:100%;font-size:16px">
+          <option value="">Adicionar como sinônimo de…</option>${opts}</select>
+        <button type="button" class="btn btn-primary" data-termo-add="${i}" style="min-height:44px">Adicionar</button>
+        <button type="button" class="btn" data-termo-ignorar="${i}" style="min-height:44px">Ignorar</button>
+      </div></div>`;
+  };
+  box.innerHTML = titulo +
+    p('O que os usuários escreveram e o assistente não achou. Ligue cada termo a um nome que já existe no contrato para ele entender da próxima vez.') +
+    (termos.length ? termos.map(linhaTermo).join('') : p('Nenhum termo pendente.')) +
+    (sins.length ? `<h4 style="font-size:14px;margin:12px 0 6px">Sinônimos cadastrados</h4>` + sins.map((s, i) =>
+      `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px;font-size:14px">
+        <span style="flex:1 1 200px;overflow-wrap:anywhere">${esc(s.termo)} → <strong>${esc(s.rotulo)}</strong></span>
+        <button type="button" class="btn" data-sin-remover="${i}" style="min-height:44px">Remover</button></div>`).join('') : '');
+  const agir = (promessa, msg) => promessa.then(d => { showToast(msg); carregarTermosChat(box, d); }).catch(e => showToast('Erro: ' + e.message));
+  box.querySelectorAll('[data-termo-add]').forEach(b => b.addEventListener('click', () => {
+    const t = termos[+b.dataset.termoAdd], alvo = box.querySelector(`[data-termo-alvo="${b.dataset.termoAdd}"]`).value;
+    if (!alvo) { showToast('Escolha o nome que o termo quer dizer.'); return; }
+    b.disabled = true;
+    agir(DB.salvarChatSinonimo({ contrato: t.contrato, campo: t.campo, termo: t.termo, alvo }), '✅ Sinônimo adicionado');
+  }));
+  box.querySelectorAll('[data-termo-ignorar]').forEach(b => b.addEventListener('click', () => {
+    const t = termos[+b.dataset.termoIgnorar];
+    b.disabled = true;
+    agir(DB.ignorarChatTermo({ contrato: t.contrato, campo: t.campo, termo: t.termo }), 'Termo ignorado');
+  }));
+  box.querySelectorAll('[data-sin-remover]').forEach(b => b.addEventListener('click', () => {
+    const s = sins[+b.dataset.sinRemover];
+    b.disabled = true;
+    agir(DB.removerChatSinonimo({ campo: s.campo, termo: s.termo }), 'Sinônimo removido');
+  }));
 }
 
 function salvarChatMinhaEmpresa(cb) {

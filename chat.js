@@ -42,7 +42,9 @@ body.sgm-chat-aberto #sgm-chat-fab,body:has(.modal-bg:not(.hidden)) #sgm-chat-fa
 .sgm-chat-msg.erro{align-self:stretch;background:var(--danger-bg);color:var(--danger);border:1px solid var(--danger);}
 .sgm-chat-links,.sgm-chat-sugs,.sgm-chat-opcoes{display:flex;flex-wrap:wrap;gap:8px;}
 .sgm-chat-opcoes{flex-direction:column;}
-.sgm-chat-opcoes .sgm-chat-btn{text-align:left;padding:8px 12px;}
+.sgm-chat-opcoes .sgm-chat-btn{text-align:left;padding:8px 12px;max-width:100%;white-space:normal;overflow-wrap:anywhere;}
+.sgm-chat-opcoes .sgm-chat-nenhum{color:var(--text-2);font-weight:500;}
+.sgm-chat-interp{display:block;font-size:12px;color:var(--text-2);margin-top:6px;}
 .sgm-chat-form{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--border);align-items:flex-end;}
 .sgm-chat-form textarea{flex:1;font-size:16px;min-height:44px;max-height:120px;resize:none;padding:10px;border:1px solid var(--border);
   border-radius:10px;font-family:inherit;background:var(--surface);color:var(--text);}
@@ -214,7 +216,37 @@ body.sgm-chat-aberto #sgm-chat-fab,body:has(.modal-bg:not(.hidden)) #sgm-chat-fa
       ok.map(l => `<a class="sgm-chat-btn" style="display:inline-flex;align-items:center;text-decoration:none" href="${esc(l.href)}">${esc(l.rotulo || 'Abrir')}</a>`).join('') + '</div>';
   }
 
-  async function enviar(repetir) {
+  // "Você quis dizer:" — o servidor manda só opções do contrato; o toque
+  // reenvia a MESMA pergunta com { campo, id } (validado de novo lá).
+  function mostrarOpcoes(r, pergunta) {
+    const itens = (Array.isArray(r.opcoes.itens) ? r.opcoes.itens : []).filter(i => i && typeof i.id === 'string').slice(0, 4);
+    const box = adicionar('ia', `<p style="margin:0 0 8px">${esc(r.resposta || 'Você quis dizer:')}</p><div class="sgm-chat-opcoes"></div>`);
+    if (!box) return;
+    const opcoes = box.querySelector('.sgm-chat-opcoes');
+    const escolher = acao => () => { opcoes.querySelectorAll('button').forEach(b => { b.disabled = true; }); opcoes.remove(); acao(); };
+    itens.forEach(i => {
+      const b = el('button', { type: 'button', class: 'sgm-chat-btn' }, esc(i.rotulo || i.id));
+      b.addEventListener('click', escolher(() => {
+        adicionar('eu', esc(i.rotulo || i.id));
+        ultimaPergunta = pergunta;   // a desta caixa, mesmo se outra foi feita depois
+        enviar(true, { campo: String(r.opcoes.campo || ''), id: i.id });
+      }));
+      opcoes.appendChild(b);
+    });
+    const n = el('button', { type: 'button', class: 'sgm-chat-btn sgm-chat-nenhum' }, 'Nenhum destes');
+    n.addEventListener('click', escolher(() => {
+      adicionar('ia', 'Tudo bem. Escreva de outro jeito (por exemplo, o nome completo).');
+      painel.querySelector('textarea').focus();
+    }));
+    opcoes.appendChild(n);
+    opcoes.querySelector('button')?.focus();
+  }
+  function interpretadoHtml(lista) {
+    const l = (Array.isArray(lista) ? lista : []).filter(x => x && x.rotulo).slice(0, 4);
+    return l.length ? `<span class="sgm-chat-interp">Considerei: ${l.map(x => esc(x.rotulo)).join(' · ')}</span>` : '';
+  }
+
+  async function enviar(repetir, escolha) {
     if (enviando || !contrato) return;
     const ta = painel.querySelector('textarea');
     const texto = repetir ? ultimaPergunta : ta.value.trim().slice(0, TEXTO_MAX);
@@ -225,15 +257,17 @@ body.sgm-chat-aberto #sgm-chat-fab,body:has(.modal-bg:not(.hidden)) #sgm-chat-fa
     if (!repetir) { adicionar('eu', esc(texto)); ta.value = ''; }
     const aguarde = adicionar('ia', 'Consultando…', { 'aria-busy': 'true' });
     try {
-      const r = await DB.enviarChatMensagem({ contratoId: contrato.id, texto, historico: historico.slice(-HIST_MAX) });
+      const r = await DB.enviarChatMensagem({ contratoId: contrato.id, texto, historico: historico.slice(-HIST_MAX), ...(escolha ? { escolha } : {}) });
       aguarde && aguarde.remove();
       if (r.escolherContrato) { contexto.contratos = r.escolherContrato; trocarContrato(); return; }
-      adicionar('ia', esc(r.resposta || '') + linksHtml(r.links));
+      // Ambíguo: sem dados e fora do histórico (a pergunta volta com a escolha).
+      if (r.opcoes) { mostrarOpcoes(r, texto); return; }
+      adicionar('ia', esc(r.resposta || '') + interpretadoHtml(r.interpretado) + linksHtml(r.links));
       historico.push({ papel: 'user', texto }, { papel: 'assistant', texto: String(r.resposta || '').slice(0, 1200) });
       historico = historico.slice(-HIST_MAX);
     } catch (e) {
       aguarde && aguarde.remove();
-      erro(e && e.message ? e.message : 'Não consegui consultar agora.', () => enviar(true));
+      erro(e && e.message ? e.message : 'Não consegui consultar agora.', () => enviar(true, escolha));
     } finally {
       enviando = false;
       if (painel) { botao.disabled = false; ta.focus(); }
