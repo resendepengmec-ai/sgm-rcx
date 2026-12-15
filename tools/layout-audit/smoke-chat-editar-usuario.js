@@ -16,11 +16,14 @@ const AC = 'franquia.cliente.com.nome.longo@empresa-cliente-exemplo.com.br';
 const STAFF = 'paulo.vinicius.da.silva.resende.albuquerque@exemplo-de-dominio-longo.com.br';
 const USERS = [
   { id: 'u1', name: 'Técnico Teste', email: STAFF, role: 'tecnico', active: true, contract: '1020' },
+  { id: 'u4', name: 'Técnico do Master', email: 'tec.master@exemplo.com.br', role: 'tecnico', active: true, contract: '1020' },
   { id: 'u3', name: 'Cliente Teste', email: AC, role: 'admin_cliente', active: true },
   { id: 1, name: 'Master', email: 'auditoria@exemplo.com.br', role: 'admin', active: true },
 ];
 const WL = [
-  { email: STAFF, role: 'tecnico', name: 'Técnico Teste', contract: '1020', chat_bloqueado: null },
+  { email: STAFF, role: 'tecnico', name: 'Técnico Teste', contract: '1020', chat_bloqueado: null, chat_status: 'empresa' },
+  // Contrato gerido direto pelo master (sem empresa dona): sem chat até liberar.
+  { email: 'tec.master@exemplo.com.br', role: 'tecnico', name: 'Técnico do Master', contract: '1020', chat_bloqueado: null, chat_status: 'sem_empresa' },
   // Linha antiga da whitelist com o e-mail do master: não pode restringir nada.
   { email: 'auditoria@exemplo.com.br', role: 'diretor', name: 'Master', contract: '1020' },
   { email: AC, name: 'Cliente Teste', role: 'admin_cliente', contract: '1020', cnpj: '12.345.678/0001-90', franquia_fotos_mes: 300, limite_contratos: 5, plano: 'premium' },
@@ -93,6 +96,17 @@ async function abrir(b, role) {
     await page.click('#save-user-btn');
     await page.waitForFunction(() => !document.getElementById('save-user-btn'));
     ok('master: salvar não manda POST /whitelist', !enviados.slice(antes).some(x => x.p === '/whitelist'));
+    // Técnico em contrato sem empresa dona: botão desmarcado (situação real);
+    // o master marca → POST /whitelist com chat:true.
+    await page.evaluate(() => editUser('u4', 'tec.master@exemplo.com.br'));
+    await page.waitForSelector('#save-user-btn');
+    ok('sem_empresa: botão desmarcado e dica de liberar pelo master', (await page.locator('button[data-chat]').getAttribute('data-sel')) === '0'
+      && (await page.textContent('#edit-chat-dica')).includes('Marque para liberar mesmo assim'));
+    await page.click('button[data-chat]');
+    const antes2 = enviados.length;
+    await page.click('#save-user-btn');
+    await page.waitForFunction(() => !document.getElementById('save-user-btn'));
+    ok('master libera: POST /whitelist com chat:true', enviados.slice(antes2).find(x => x.p === '/whitelist')?.body.chat === true);
     ok('sem erros de página', !erros.length || (console.log(erros), false));
   }
   console.log('── admin_cliente ──');
@@ -104,7 +118,7 @@ async function abrir(b, role) {
     ok('sem a seção de empresa (só admin master)', !(await page.$('#edit-ac-chat')));
     await page.click('#save-user-btn');
     await page.waitForFunction(() => !document.getElementById('save-user-btn'));
-    ok('salvar sem mexer mantém chat:true', enviados.find(x => x.p === '/whitelist')?.body.chat === true);
+    ok('salvar sem mexer não manda o campo chat (preserva)', !('chat' in (enviados.find(x => x.p === '/whitelist')?.body || { chat: 1 })));
     // Minha Empresa: o bloco do assistente nunca some em silêncio.
     const minhaEmpresa = async () => page.evaluate(async () => {
       let d = document.getElementById('t-mye'); if (!d) { d = document.createElement('div'); d.id = 't-mye'; document.body.appendChild(d); }

@@ -1674,16 +1674,31 @@ function _onChangeEditAcEmpresa(selectEl) {
 // ── Ferramenta de CHAT BOT (assistente de IA) no Editar usuário ──
 // Equipe: liga/desliga o assistente para a pessoa (padrão: liberado, segue
 // a empresa — mesma lógica de "tudo marcado" dos módulos).
-function _renderChatPicker(sel) {
+// Situação real vem do servidor (GET /whitelist → chat_status):
+// 'liberado' (pelo admin master, todos os contratos), 'empresa' (segue a
+// empresa, que ligou), 'sem_empresa' (segue a empresa, nenhuma ligou) ou
+// 'bloqueado'. O botão fica marcado só quando o assistente aparece de fato.
+function _renderChatPicker(entry) {
   const rotulo = 'Assistente de IA (chat)';
+  const status = entry?.chat_status || (entry?.chat_bloqueado ? 'bloqueado' : 'empresa');
+  const sel = status === 'liberado' || status === 'empresa';
+  const master = getCurrentUser()?.role === 'admin';
+  const dica = {
+    liberado: 'Liberado pelo administrador geral em todos os contratos desta pessoa.',
+    empresa: 'Liberado: a empresa do contrato ligou o assistente.',
+    sem_empresa: master
+      ? 'Desligado: nenhum contrato desta pessoa tem empresa com o assistente ligado. Marque para liberar mesmo assim (o uso conta para o administrador geral).'
+      : 'Desligado: ligue o assistente da empresa em Minha Empresa.',
+    bloqueado: 'Bloqueado para esta pessoa.',
+  }[status] || '';
   return `<div style="display:flex;flex-wrap:wrap;gap:6px;padding:10px;border:1px solid #e2e8f0;border-radius:8px">
-      <button type="button" data-chat="1" data-sel="${sel?'1':'0'}" aria-pressed="${sel}"
+      <button type="button" data-chat="1" data-sel="${sel?'1':'0'}" data-ini="${sel?'1':'0'}" aria-pressed="${sel}"
         onclick="var s=this.dataset.sel==='1'?'0':'1';this.dataset.sel=s;this.setAttribute('aria-pressed',s==='1');this.style.background=s==='1'?'#ede9fe':'#fff';this.style.borderColor=s==='1'?'#7c3aed':'#e2e8f0';this.style.color=s==='1'?'#5b21b6':'#334155';this.textContent=(s==='1'?'✓ ':'')+'${rotulo}'"
         style="min-height:44px;padding:6px 12px;border-radius:99px;border:1px solid ${sel?'#7c3aed':'#e2e8f0'};background:${sel?'#ede9fe':'#fff'};color:${sel?'#5b21b6':'#334155'};font-size:12px;font-weight:600;cursor:pointer">
         ${sel?'✓ ':''}${rotulo}
       </button>
     </div>
-    <div style="font-size:11px;color:#64748b;margin-top:4px">Responde perguntas sobre os contratos desta pessoa, só com o que ela já vê nas telas. Só aparece se o assistente estiver ligado para a empresa.</div>`;
+    <div id="edit-chat-dica" style="font-size:11px;color:#64748b;margin-top:4px">${esc(dica)} Responde só com o que a pessoa já vê nas telas.</div>`;
 }
 // Admin Cliente (editado pelo admin master): liga o assistente para a
 // empresa e define a cota. Preenchido depois de abrir (GET /chat/empresa).
@@ -1822,7 +1837,7 @@ async function editUser(userId, email) {
       </div>
       <div class="field" style="margin-bottom:16px">
         <label style="font-size:12px;font-weight:600;color:#334155;display:block;margin-bottom:4px">Ferramenta de CHAT BOT</label>
-        ${_renderChatPicker(!wlEntry?.chat_bloqueado)}
+        ${_renderChatPicker(wlEntry)}
       </div>`}
 
       <div style="display:flex;gap:8px;justify-content:flex-end">
@@ -1864,7 +1879,10 @@ async function editUser(userId, email) {
     const papelTemPicker = newRole !== 'admin' && newRole !== 'admin_cliente';
     const modulosSelecionados = [...modal.querySelectorAll('button[data-mod][data-sel="1"]')].map(b => b.dataset.mod);
     const modulosUniverso = ROLES[newRole]?.modules || [];
-    const chatSel = modal.querySelector('button[data-chat]')?.dataset.sel === '1';
+    // Só manda `chat` se a pessoa mexeu no botão: salvar outra coisa nunca
+    // muda o assistente (nem cria um "liberado pelo master" sem querer).
+    const chatBtn = modal.querySelector('button[data-chat]');
+    const chatSel = chatBtn && chatBtn.dataset.sel !== chatBtn.dataset.ini ? chatBtn.dataset.sel === '1' : undefined;
     const chatBox = modal.querySelector('#edit-ac-chat[data-carregado]');
     let chatEmpresa = null;
     if (chatBox) {
