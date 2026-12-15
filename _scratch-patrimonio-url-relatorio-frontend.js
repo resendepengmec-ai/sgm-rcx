@@ -84,7 +84,8 @@ console.log('── Abre o relatório já filtrado ──');
   s.abrir('?contrato=100');
   ok('só contrato: nada muda (abertura normal)', chamadas.length === 0);
 }
-ok('patrimonio.html chama abrirRelatorioDaUrl só depois de carregar os dados', /renderList\(\);\s*abrirRelatorioDaUrl\(\);\s*\} catch/.test(html));
+ok('patrimonio.html chama abrirRelatorioDaUrl só depois de carregar os dados, isolado num try próprio',
+  /renderList\(\);\s*\/\/[^\n]*\n\s*try \{ abrirRelatorioDaUrl\(\); \} catch/.test(html));
 
 console.log(`\n${total - falhas}/${total} OK`);
 process.exit(falhas ? 1 : 0);

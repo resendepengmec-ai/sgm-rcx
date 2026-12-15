@@ -514,7 +514,8 @@ async function iniciarPatrimonio() {
     preencherContratosHistorico();
     document.getElementById('auth-overlay').style.display = 'none';
     renderList();
-    abrirRelatorioDaUrl();
+    // Filtro vindo do link: falha aqui não derruba a página (dados já carregados).
+    try { abrirRelatorioDaUrl(); } catch (e) { console.warn('Filtro do link ignorado:', e); }
   } catch (e) {
     // Não apresentamos dados locais como se fossem atuais. A API é a fonte
     // de verdade para patrimônio, e uma falha de conexão deve ficar clara.
