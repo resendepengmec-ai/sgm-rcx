@@ -156,13 +156,14 @@ function renderForm(){
 
     <div class="card">
       <div class="card-title">Problema</div>
-      <div class="field"><label for="l-assunto">Assunto *</label>
-        <input id="l-assunto" required placeholder="Ex: Solicitação de baixa de equipamento inviável">
+      <div class="field"><label for="l-assunto">Assunto (gerado pelo assistente, editável)</label>
+        <input id="l-assunto" placeholder="Gerado a partir das palavras-chave — ou escreva o seu" aria-describedby="l-assunto-ajuda">
+        <div id="l-assunto-ajuda" style="font-size:12px;color:var(--text-3);margin-top:4px">Deixe em branco para o assistente sugerir. Se você escrever, ele é mantido.</div>
       </div>
       <div class="field"><label for="l-kw">Palavras-chave do problema *</label>
         <textarea id="l-kw" required rows="3" placeholder="Ex: deteriorado; fim de vida útil; sem peças de reposição; ruído excessivo"></textarea>
       </div>
-      <button class="btn-lg" style="background:#0369a1;color:#fff" onclick="gerarTexto(this)">✨ Gerar texto técnico</button>
+      <button class="btn-lg" style="background:#0369a1;color:#fff" onclick="gerarTexto(this)">✨ Gerar assunto e texto técnico</button>
     </div>
 
     <div class="card">
@@ -282,6 +283,9 @@ function itensSelecionados(){
 }
 function mapEq(e){ return e ? { patrimonio:e.patrimonio||'', tag:e.tag||'', marca:e.marca||'', tipo:e.tipo||'', capacidade:e.capacidade||'', recinto:e.recinto||'', estabelecimento:e.estabelecimento||'' } : null; }
 
+// Último assunto sugerido pela IA: se o campo ainda tem ele (não foi
+// editado), gerar de novo sugere outro; se o usuário escreveu, é mantido.
+let _assuntoGerado = '';
 async function gerarTexto(btn){
   const kw = document.getElementById('l-kw').value.trim();
   if(!kw){ showToast('Informe as palavras-chave'); return; }
@@ -289,7 +293,7 @@ async function gerarTexto(btn){
   if(!document.getElementById('l-contract').value){ showToast('Selecione o contrato primeiro'); return; }
   const estab = document.getElementById('l-estab').value;
   const payload = {
-    assunto: document.getElementById('l-assunto').value.trim(),
+    assunto: (v => v === _assuntoGerado ? '' : v)(document.getElementById('l-assunto').value.trim()),
     escopo: scope, unidade: estab, contract: document.getElementById('l-contract').value || '',
     itens: itensSelecionados().filter(Boolean),
     palavrasChave: kw,
@@ -298,7 +302,8 @@ async function gerarTexto(btn){
   try{
     const res = await laudoTexto(payload);
     document.getElementById('l-texto').value = res.texto || '';
-    showToast(res.fonte==='ia' ? 'Texto gerado por IA' : 'Texto gerado (modelo)');
+    if(res.assunto && !payload.assunto){ document.getElementById('l-assunto').value = res.assunto; _assuntoGerado = res.assunto; }
+    showToast(res.fonte==='ia' ? (payload.assunto ? 'Texto gerado por IA' : 'Assunto e texto gerados por IA') : 'Texto gerado (modelo)');
   }catch(e){ showToast('Erro ao gerar: '+(e.message||e)); }
   finally{ restore(); }
 }
