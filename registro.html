@@ -2426,6 +2426,13 @@ async function populateContractDropdownsReg() {
   } catch(e) {}
 }
 
+// Filtro vindo de um link do assistente (?contrato=&mes=&status=): só aceita valor que já existe no seletor.
+function filtroDaUrl() {
+  const q = new URLSearchParams(location.search);
+  const usar = (id, v) => { const s = document.getElementById(id); if (!s || !v || ![...s.options].some(o => o.value === v)) return false; s.value = v; return true; };
+  const mudou = [['f-filter-contract', 'contrato'], ['f-filter-month', 'mes'], ['f-filter-status', 'status']].map(([id, k]) => usar(id, q.get(k))).filter(Boolean).length;
+  if (mudou) applyFilters();
+}
 // ── Init ──
 renderRecordList();
 buildFilterOptions();
@@ -2433,7 +2440,7 @@ buildFilterOptionsOS();
 // Re-renderiza a aba de O.S. depois que _contratosFrescosReg chega, pelo
 // mesmo motivo do botão de assinatura em preventiva.html: evita a 1ª
 // pintura decidir a visibilidade do botão sem dado fresco do servidor.
-populateContractDropdownsReg().then(() => { if (document.getElementById('os-list')) renderOSList(); });
+populateContractDropdownsReg().then(() => { if (document.getElementById('os-list')) renderOSList(); filtroDaUrl(); });
 loadOrdens();
 loadPrestadoraConfig();
 updateOSBadge();

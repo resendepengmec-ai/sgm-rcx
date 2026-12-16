@@ -44,6 +44,10 @@ body.sgm-chat-aberto #sgm-chat-fab,body:has(.modal-bg:not(.hidden)) #sgm-chat-fa
 .sgm-chat-opcoes{flex-direction:column;}
 .sgm-chat-opcoes .sgm-chat-btn{text-align:left;padding:8px 12px;max-width:100%;white-space:normal;overflow-wrap:anywhere;}
 .sgm-chat-opcoes .sgm-chat-nenhum{color:var(--text-2);font-weight:500;}
+.sgm-chat-tab{margin-top:8px;max-width:100%;overflow-x:auto;white-space:normal;}
+.sgm-chat-tab table{border-collapse:collapse;font-size:13px;line-height:1.35;}
+.sgm-chat-tab th,.sgm-chat-tab td{border:1px solid var(--border);padding:4px 6px;text-align:left;vertical-align:top;}
+.sgm-chat-tab th{background:var(--surface);font-weight:600;}
 .sgm-chat-interp{display:block;font-size:12px;color:var(--text-2);margin-top:6px;}
 .sgm-chat-form{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--border);align-items:flex-end;}
 .sgm-chat-form textarea{flex:1;font-size:16px;min-height:44px;max-height:120px;resize:none;padding:10px;border:1px solid var(--border);
@@ -184,7 +188,12 @@ body.sgm-chat-aberto #sgm-chat-fab,body:has(.modal-bg:not(.hidden)) #sgm-chat-fa
       const sugs = box.querySelector('.sgm-chat-sugs');
       contexto.sugestoes.forEach(s => {
         const b = el('button', { type: 'button', class: 'sgm-chat-btn' }, esc(s));
-        b.addEventListener('click', () => { painel.querySelector('textarea').value = s; enviar(); });
+        // "Tudo sobre a TAG…": completa no campo em vez de enviar pela metade.
+        b.addEventListener('click', () => {
+          const ta = painel.querySelector('textarea');
+          if (s.endsWith('…')) { ta.value = s.slice(0, -1).trimEnd() + ' '; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+          else { ta.value = s; enviar(); }
+        });
         sugs.appendChild(b);
       });
     }
@@ -241,6 +250,14 @@ body.sgm-chat-aberto #sgm-chat-fab,body:has(.modal-bg:not(.hidden)) #sgm-chat-fa
     opcoes.appendChild(n);
     opcoes.querySelector('button')?.focus();
   }
+  // Tabela curta (linha do tempo, agrupamentos): no máximo 20 linhas, tudo escapado.
+  function tabelaHtml(t) {
+    if (!t || !Array.isArray(t.colunas) || !Array.isArray(t.linhas) || !t.linhas.length) return '';
+    const cols = t.colunas.slice(0, 6);
+    const td = (v, tag) => `<${tag}>${esc(String(v ?? ''))}</${tag}>`;
+    return '<div class="sgm-chat-tab" tabindex="0" role="region" aria-label="Tabela da resposta"><table><thead><tr>' + cols.map(c => td(c, 'th')).join('') +
+      '</tr></thead><tbody>' + t.linhas.slice(0, 20).map(l => '<tr>' + cols.map((_, i) => td(Array.isArray(l) ? l[i] : '', 'td')).join('') + '</tr>').join('') + '</tbody></table></div>';
+  }
   function interpretadoHtml(lista) {
     const l = (Array.isArray(lista) ? lista : []).filter(x => x && x.rotulo).slice(0, 4);
     return l.length ? `<span class="sgm-chat-interp">Considerei: ${l.map(x => esc(x.rotulo)).join(' · ')}</span>` : '';
@@ -262,7 +279,7 @@ body.sgm-chat-aberto #sgm-chat-fab,body:has(.modal-bg:not(.hidden)) #sgm-chat-fa
       if (r.escolherContrato) { contexto.contratos = r.escolherContrato; trocarContrato(); return; }
       // Ambíguo: sem dados e fora do histórico (a pergunta volta com a escolha).
       if (r.opcoes) { mostrarOpcoes(r, texto); return; }
-      adicionar('ia', esc(r.resposta || '') + interpretadoHtml(r.interpretado) + linksHtml(r.links));
+      adicionar('ia', esc(r.resposta || '') + interpretadoHtml(r.interpretado) + tabelaHtml(r.tabela) + linksHtml(r.links));
       historico.push({ papel: 'user', texto }, { papel: 'assistant', texto: String(r.resposta || '').slice(0, 1200) });
       historico = historico.slice(-HIST_MAX);
     } catch (e) {
@@ -274,5 +291,5 @@ body.sgm-chat-aberto #sgm-chat-fab,body:has(.modal-bg:not(.hidden)) #sgm-chat-fa
     }
   }
 
-  window.SGMChat = { iniciar, _LINK_OK: LINK_OK };
+  window.SGMChat = { iniciar, _LINK_OK: LINK_OK, _tabelaHtml: tabelaHtml };
 })();

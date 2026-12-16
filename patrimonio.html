@@ -516,6 +516,7 @@ async function iniciarPatrimonio() {
     renderList();
     // Filtro vindo do link: falha aqui não derruba a página (dados já carregados).
     try { abrirRelatorioDaUrl(); } catch (e) { console.warn('Filtro do link ignorado:', e); }
+    try { abrirHistoricoDaUrl(); } catch (e) { console.warn('TAG do link ignorada:', e); }
   } catch (e) {
     // Não apresentamos dados locais como se fossem atuais. A API é a fonte
     // de verdade para patrimônio, e uma falha de conexão deve ficar clara.
@@ -562,6 +563,19 @@ function abrirRelatorioDaUrl(busca = location.search) {
     if (nome) { relEstabelecimentos.add(nome); renderEstabelecimentosRel(); }
   }
   previewRelMov();
+}
+
+// Link do assistente "Ver histórico da TAG" (?contrato=&tag=): abre a aba
+// Histórico com a TAG; contrato só se já estiver no seletor do usuário.
+function abrirHistoricoDaUrl(busca = location.search) {
+  const q = new URLSearchParams(busca || '');
+  const bruta = String(q.get('tag') || '').trim();
+  if (!/^\d{1,4}$/.test(bruta)) return;
+  setMovTab('historico');
+  const sel = document.getElementById('hist-contrato'), c = String(q.get('contrato') || '').slice(0, 60);
+  if (c && [...sel.options].some(o => o.value === c)) { sel.value = c; loadHistTags(); }
+  document.getElementById('hist-tag').value = tagCanonicaPat(bruta);
+  if (sel.value) openEquipHistory();
 }
 
 function showToast(msg, dur=2500) {

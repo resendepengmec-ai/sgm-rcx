@@ -1878,10 +1878,17 @@ const _printPDFOriginal = printPDF;
 printPDF = function(id, btn) { return withActionBusy(btn, 'Gerando PDF…', () => _printPDFOriginal(id)); };
 const _printFilteredPDFOriginal = printFilteredPDF;
 printFilteredPDF = function(btn) { return withActionBusy(btn, 'Gerando PDF…', () => _printFilteredPDFOriginal()); };
+// Filtro vindo de um link do assistente (?contrato=&mes=&status=): só aceita valor que já existe no seletor.
+function filtroDaUrl() {
+  const q = new URLSearchParams(location.search);
+  const usar = (id, v) => { const s = document.getElementById(id); if (!s || !v || ![...s.options].some(o => o.value === v)) return false; s.value = v; return true; };
+  const mudou = [['f-filter-contract', 'contrato'], ['f-filter-month', 'mes'], ['f-filter-status', 'status']].map(([id, k]) => usar(id, q.get(k))).filter(Boolean).length;
+  if (mudou) applyFilters();
+}
 // ── Init ──
 buildFilterOptions();
 renderList();
-populateContractDropdowns();
+populateContractDropdowns().then(filtroDaUrl);
 loadOrdens();
 loadPrestadoraConfig();
 
