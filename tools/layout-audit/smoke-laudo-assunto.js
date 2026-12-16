@@ -41,6 +41,10 @@ let falhas = 0; const ok = (d, c) => { console.log(c ? '  ✓' : '  ✗', d); if
     const contrato = await page.$eval('#l-contract', s => [...s.options].map(o => o.value).find(Boolean));
     ok('há contrato para escolher no fixture', !!contrato || console.log(CONTRATOS.length));
     ok('assunto não é mais obrigatório nem marcado com *', await page.$eval('#l-assunto', i => !i.required && !i.labels[0].textContent.includes('*')));
+    const pos = await page.evaluate(() => ['l-kw', 'l-assunto', 'l-texto'].map(id => document.getElementById(id).getBoundingClientRect().top));
+    ok('assunto fica abaixo das palavras-chave e logo acima do texto', pos[0] < pos[1] && pos[1] < pos[2] &&
+      await page.$eval('#l-assunto', i => i.closest('.card') === document.getElementById('l-texto').closest('.card')));
+    ok('antes de gerar: assunto desabilitado', await page.$eval('#l-assunto', i => i.disabled));
     await page.fill('#l-kw', 'vazamento no dreno');
     await page.click('text=Gerar assunto e texto técnico');
     await page.waitForTimeout(300);
@@ -49,6 +53,7 @@ let falhas = 0; const ok = (d, c) => { console.log(c ? '  ✓' : '  ✗', d); if
     await page.click('text=Gerar assunto e texto técnico');
     await page.waitForFunction(() => document.getElementById('l-texto').value === 'Corpo 1');
     ok('só palavras-chave: pedido sai sem assunto', pedidos[0].assunto === '' && pedidos[0].palavrasChave === 'vazamento no dreno');
+    ok('depois de gerar: assunto liberado para edição', await page.$eval('#l-assunto', i => !i.disabled));
     ok('assunto sugerido preenche o campo (texto literal)', await page.inputValue('#l-assunto') === 'Assunto sugerido 1 <b>x</b>');
     await page.click('text=Gerar assunto e texto técnico');
     await page.waitForFunction(() => document.getElementById('l-texto').value === 'Corpo 2');
@@ -57,6 +62,8 @@ let falhas = 0; const ok = (d, c) => { console.log(c ? '  ✓' : '  ✗', d); if
     await page.click('text=Gerar assunto e texto técnico');
     await page.waitForFunction(() => document.getElementById('l-texto').value === 'Corpo 3');
     ok('assunto editado pelo usuário: vai no pedido e fica', pedidos[2].assunto === 'Assunto meu' && await page.inputValue('#l-assunto') === 'Assunto meu');
+    await page.evaluate(() => novoLaudo(true));
+    ok('novo laudo: assunto limpo e desabilitado de novo', await page.$eval('#l-assunto', i => i.disabled && i.value === ''));
     ok('texto continua editável', await page.$eval('#l-texto', t => !t.readOnly && !t.disabled));
     // shortcut: mede só o cartão "Problema"; o botão "＋ Novo" da página já estoura em 375 px desde antes.
     ok('cartão Problema cabe na tela', await page.$eval('#l-assunto', i => [...i.closest('.card').querySelectorAll('*')].every(e => e.getBoundingClientRect().right <= innerWidth + 1)));

@@ -53,6 +53,7 @@
   .foto-geo{ position:absolute; bottom:0; left:0; right:0; background:rgba(0,0,0,.6); color:#fff; font-size:8px; padding:1px 3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .btn-lg{ width:100%; padding:13px; border:none; border-radius:10px; font-size:15px; font-weight:700; cursor:pointer; }
 .laudo-acao{border:none;background:none;cursor:pointer;font-size:16px;min-width:2.75rem;min-height:2.75rem;}
+#l-assunto:disabled{background:#f1f5f9;color:#64748b;cursor:not-allowed;}
 </style>
 </head>
 <body>
@@ -156,10 +157,6 @@ function renderForm(){
 
     <div class="card">
       <div class="card-title">Problema</div>
-      <div class="field"><label for="l-assunto">Assunto (gerado pelo assistente, editável)</label>
-        <input id="l-assunto" placeholder="Gerado a partir das palavras-chave — ou escreva o seu" aria-describedby="l-assunto-ajuda">
-        <div id="l-assunto-ajuda" style="font-size:12px;color:var(--text-3);margin-top:4px">Deixe em branco para o assistente sugerir. Se você escrever, ele é mantido.</div>
-      </div>
       <div class="field"><label for="l-kw">Palavras-chave do problema *</label>
         <textarea id="l-kw" required rows="3" placeholder="Ex: deteriorado; fim de vida útil; sem peças de reposição; ruído excessivo"></textarea>
       </div>
@@ -168,6 +165,10 @@ function renderForm(){
 
     <div class="card">
       <div class="card-title">Texto do laudo (editável)</div>
+      <div class="field"><label for="l-assunto">Assunto (gerado pelo assistente, editável)</label>
+        <input id="l-assunto" disabled placeholder="Aparece aqui depois de gerar o texto" aria-describedby="l-assunto-ajuda">
+        <div id="l-assunto-ajuda" style="font-size:12px;color:var(--text-3);margin-top:4px">Liberado para edição depois de gerar o texto. Se você editar, ele é mantido ao gerar de novo.</div>
+      </div>
       <textarea id="l-texto" rows="10" placeholder="O texto técnico gerado aparece aqui e pode ser editado antes de concluir…"></textarea>
     </div>
 
@@ -286,6 +287,9 @@ function mapEq(e){ return e ? { patrimonio:e.patrimonio||'', tag:e.tag||'', marc
 // Último assunto sugerido pela IA: se o campo ainda tem ele (não foi
 // editado), gerar de novo sugere outro; se o usuário escreveu, é mantido.
 let _assuntoGerado = '';
+// O assunto fica abaixo das palavras-chave, junto do texto, e só abre para
+// edição depois que há texto gerado (ou num laudo salvo que já tem texto).
+function liberarAssunto(on){ const el=document.getElementById('l-assunto'); if(el) el.disabled=!on; }
 async function gerarTexto(btn){
   const kw = document.getElementById('l-kw').value.trim();
   if(!kw){ showToast('Informe as palavras-chave'); return; }
@@ -302,6 +306,7 @@ async function gerarTexto(btn){
   try{
     const res = await laudoTexto(payload);
     document.getElementById('l-texto').value = res.texto || '';
+    liberarAssunto(true);
     if(res.assunto && !payload.assunto){ document.getElementById('l-assunto').value = res.assunto; _assuntoGerado = res.assunto; }
     showToast(res.fonte==='ia' ? (payload.assunto ? 'Texto gerado por IA' : 'Assunto e texto gerados por IA') : 'Texto gerado (modelo)');
   }catch(e){ showToast('Erro ao gerar: '+(e.message||e)); }
@@ -755,6 +760,7 @@ function novoLaudo(silent){
   setScope('equipamento');
   itensLaudo = []; renderItens();
   ['l-estab','l-assunto','l-kw','l-texto','l-tag'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
+  liberarAssunto(false); _assuntoGerado = '';
   fotos = []; renderFotos();
   window.scrollTo({top:0,behavior:'smooth'});
   if(!silent) showToast('Novo laudo — formulário limpo');
@@ -852,6 +858,7 @@ async function reabrirLaudo(id){
   document.getElementById('l-assunto').value = l.assunto||'';
   document.getElementById('l-kw').value = l.palavrasChave||'';
   document.getElementById('l-texto').value = l.texto||'';
+  liberarAssunto(!!(l.texto||l.assunto));
   fotos = Array.isArray(l.photos)?l.photos:[]; renderFotos();
   _pdfData = null;
   window.scrollTo({top:0, behavior:'smooth'});
