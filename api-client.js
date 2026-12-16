@@ -1271,6 +1271,9 @@ const DB = {
   getPrestadoraConfig:()    => API.get('/config/prestadora'),
   // "Minha Empresa" (SaaS): dados da própria prestadora, só para admin_cliente
   // — o admin master continua usando getConfig/saveConfig (global, de sempre).
+  // Prompt-base dos laudos: do sistema (admin) ou da empresa (admin_cliente).
+  getLaudoPrompt:     ()    => API.get('/config/laudo-prompt'),
+  saveLaudoPrompt:    prompt => API.post('/config/laudo-prompt', { prompt }),
   getMinhaEmpresa:    ()    => API.get('/config/minha-empresa'),
   saveMinhaEmpresa:   cfg   => API.post('/config/minha-empresa', { config:cfg }),
   // Assistente (chat): config por empresa e conversa. Admin master informa

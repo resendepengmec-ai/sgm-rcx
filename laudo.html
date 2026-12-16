@@ -285,10 +285,12 @@ function mapEq(e){ return e ? { patrimonio:e.patrimonio||'', tag:e.tag||'', marc
 async function gerarTexto(btn){
   const kw = document.getElementById('l-kw').value.trim();
   if(!kw){ showToast('Informe as palavras-chave'); return; }
+  // O prompt da IA depende da empresa dona do contrato.
+  if(!document.getElementById('l-contract').value){ showToast('Selecione o contrato primeiro'); return; }
   const estab = document.getElementById('l-estab').value;
   const payload = {
     assunto: document.getElementById('l-assunto').value.trim(),
-    escopo: scope, unidade: estab,
+    escopo: scope, unidade: estab, contract: document.getElementById('l-contract').value || '',
     itens: itensSelecionados().filter(Boolean),
     palavrasChave: kw,
   };

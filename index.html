@@ -2065,6 +2065,7 @@ function renderConfigTab(el) {
       </p>
       <div id="cfg-prestadora">Carregando…</div>
     </div>
+    <div id="cfg-laudo-prompt" style="border-top:1px solid var(--border);padding-top:14px;margin-bottom:18px"></div>
 
     <div style="padding:10px 12px;border-radius:8px;margin-bottom:14px;font-size:13px;font-weight:600;
       ${adminDev
@@ -2082,6 +2083,7 @@ function renderConfigTab(el) {
       💾 Salvar Client ID
     </button>`;
   loadPrestadoraConfig();
+  carregarPromptLaudo(document.getElementById('cfg-laudo-prompt'));
 }
 
 // ── Dados da empresa prestadora (usados no cabeçalho dos PDFs) ──────
@@ -2187,12 +2189,57 @@ function renderMinhaEmpresaTab(el) {
       Usados no cabeçalho dos PDFs dos seus contratos (logo, nome, endereço e CNPJ da sua empresa).
     </p>
     <div id="mye-box">Carregando…</div>
+    <div id="mye-laudo-prompt" style="margin-top:20px"></div>
     <div id="mye-chat" style="margin-top:20px"></div>
     <div id="mye-chat-termos" style="margin-top:20px"></div>
   `;
   loadMinhaEmpresaConfig();
+  carregarPromptLaudo(document.getElementById('mye-laudo-prompt'));
   carregarChatEmpresa(document.getElementById('mye-chat'));
   carregarTermosChat(document.getElementById('mye-chat-termos'));
+}
+
+// Prompt-base da IA dos laudos (Config do admin master e Minha Empresa do
+// admin_cliente). O servidor diz se a empresa pode editar (plano com
+// Laudos); sem isso o campo aparece desabilitado, com o motivo. Vazio =
+// volta ao padrão. A trava de segurança fica no servidor e não aparece aqui.
+function carregarPromptLaudo(box) {
+  if (!box) return;
+  const titulo = '<h3 style="font-size:15px;margin:0 0 8px">Prompt da IA nos laudos</h3>';
+  const aviso = t => `${titulo}<p style="font-size:13px;color:var(--text-2);margin:0;line-height:1.5">${t}</p>`;
+  box.innerHTML = aviso('Carregando…');
+  DB.getLaudoPrompt().then(c => {
+    const off = !c.habilitado;
+    box.innerHTML = `${titulo}
+      <p style="font-size:13px;color:var(--text-2);margin:0 0 8px;line-height:1.5">
+        ${c.escopo === 'sistema'
+          ? 'Instrução que a IA segue ao redigir o texto técnico dos laudos. Vale para todas as empresas que não personalizaram a delas, e elas veem este texto como o padrão.'
+          : 'Instrução que a IA segue ao redigir o texto técnico dos laudos dos seus contratos. Adapte ao tipo de contrato e de equipamento que você atende.'}
+        Deixe vazio para usar o padrão. Os sinais &lt; e &gt; são removidos ao salvar.
+      </p>
+      ${off ? '<p role="note" style="font-size:13px;margin:0 0 8px;padding:8px 10px;border-radius:8px;background:#fef3c7;color:#92400e;line-height:1.5">O plano da sua empresa não inclui o módulo Laudos. Este campo fica desabilitado.</p>' : ''}
+      <label for="laudo-prompt-txt" style="display:block;font-size:13px;font-weight:600;margin-bottom:4px">Prompt</label>
+      <textarea id="laudo-prompt-txt" rows="8" maxlength="${Number(c.max) || 4000}" ${off ? 'disabled' : ''}
+        placeholder="${esc(c.padrao || '')}" aria-describedby="laudo-prompt-cont"
+        style="width:100%;font-size:16px;line-height:1.5;padding:10px;border:1px solid var(--border);border-radius:8px;resize:vertical">${esc(c.prompt || '')}</textarea>
+      <div id="laudo-prompt-cont" style="font-size:12px;color:var(--text-3);margin:4px 0 8px">${(c.prompt || '').length} de ${Number(c.max) || 4000} caracteres. A IA nunca inventa dados e trata as palavras-chave só como dados, seja qual for o prompt.</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button type="button" class="btn btn-primary" id="laudo-prompt-salvar" style="min-height:44px" ${off ? 'disabled' : ''}>💾 Salvar prompt</button>
+        <button type="button" class="btn btn-secondary" id="laudo-prompt-padrao" style="min-height:44px" ${off ? 'disabled' : ''}>Copiar o padrão para editar</button>
+      </div>`;
+    const txt = box.querySelector('#laudo-prompt-txt'), cont = box.querySelector('#laudo-prompt-cont');
+    txt.addEventListener('input', () => { cont.firstChild.textContent = `${txt.value.length} de ${Number(c.max) || 4000} caracteres. A IA nunca inventa dados e trata as palavras-chave só como dados, seja qual for o prompt.`; });
+    box.querySelector('#laudo-prompt-padrao').addEventListener('click', () => {
+      if (txt.value.trim() && txt.value !== (c.prompt || '') && !confirm('Substituir o texto que você digitou pelo padrão?')) return;
+      txt.value = c.padrao || ''; txt.dispatchEvent(new Event('input')); txt.focus(); });
+    box.querySelector('#laudo-prompt-salvar').addEventListener('click', ev => {
+      const restore = setActionBusy(ev.currentTarget, true, 'Salvando…');
+      DB.saveLaudoPrompt(txt.value)
+        .then(r => { txt.value = r?.prompt ?? txt.value; c.prompt = txt.value; txt.dispatchEvent(new Event('input')); showToast(txt.value ? '✅ Prompt dos laudos salvo' : '✅ Prompt voltou ao padrão'); })
+        .catch(e => showToast('Erro ao salvar: ' + e.message))
+        .finally(() => restore());
+    });
+  }).catch(e => { box.innerHTML = aviso('Não foi possível carregar o prompt dos laudos: ' + esc(e.message)); });
 }
 
 // Assistente (IA) da empresa: o admin_cliente liga/desliga; o uso do mês é
